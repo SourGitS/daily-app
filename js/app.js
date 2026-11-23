@@ -6149,6 +6149,54 @@ function stgCardHead(icon,title,desc,rightHtml){
     (desc?'<div class="stg-card-desc">'+desc+'</div>':'')+'</div>'+
     (rightHtml?'<span class="stg-card-head-act">'+rightHtml+'</span>':'')+'</div>';
 }
+const DAILY_APPS=Object.freeze([
+  Object.freeze({
+    id:'daily', name:'Daily',
+    href:'https://sourgits.github.io/daily-app/',
+    url:'sourgits.github.io/daily-app/',
+    description:'Your main planner, training, food and money app.',
+    install:'iPhone or iPad: open in Safari, then Share → Add to Home Screen.'
+  }),
+  Object.freeze({
+    id:'daily-tv', name:'Daily on TV',
+    href:'https://sourgits.github.io/daily-app/?tv=1',
+    url:'sourgits.github.io/daily-app/?tv=1',
+    description:'The same Daily app with TV-sized controls and remote navigation.',
+    install:'Open this link in the TV browser. Maya’s native DAILY TV launcher is installed from the USB.'
+  }),
+  Object.freeze({
+    id:'daily-tv-remote', name:'DAILY TV Remote',
+    href:'https://daily-tv-remote.web.app/',
+    url:'daily-tv-remote.web.app',
+    description:'iPhone controls for the separate DAILY TV companion.',
+    install:'iPhone with iOS/Safari 26.4 or later: open in Safari, Share → Add to Home Screen, then turn Open as Web App off.'
+  }),
+  Object.freeze({
+    id:'manhua-hub', name:'Manhua Hub',
+    href:'https://manhua-hub.exactbear128.chatgpt.site/?from=daily',
+    url:'manhua-hub.exactbear128.chatgpt.site',
+    description:'Your manhua, manhwa and webtoon reader.',
+    install:'Bookmark it, or add it to the Home Screen from Safari.'
+  })
+]);
+function renderDailyAppsSection(){
+  const root=document.getElementById('settings-apps-section'); if(!root) return;
+  root.innerHTML='<div class="stg-card" id="stg-card-daily-apps">'+
+    stgCardHead('grid','Official links','Keep the real addresses and install steps in one place.')+
+    '<p class="stg-status">These are web apps. Open the official link, then bookmark it or add it to your Home Screen; there is no App Store download yet.</p>'+
+    '<div class="daily-apps-list">'+DAILY_APPS.map(function(app){
+      return '<div class="daily-app-item" data-daily-app="'+escAttr(app.id)+'">'+
+        '<a class="daily-app-link" href="'+escAttr(app.href)+'" target="_blank" rel="noopener noreferrer" aria-label="'+escAttr('Open '+app.name+' (opens externally)')+'">'+
+          '<span class="daily-app-copy"><span class="daily-app-name">'+escText(app.name)+'</span>'+
+            '<span class="daily-app-description">'+escText(app.description)+'</span>'+
+            '<span class="daily-app-url">'+escText(app.url)+'</span></span>'+
+          '<span class="daily-app-open" aria-hidden="true">Open ↗</span>'+
+        '</a>'+
+        '<p class="daily-app-install">'+escText(app.install)+'</p>'+
+      '</div>';
+    }).join('')+'</div>'+
+  '</div>';
+}
 const STG_TICK='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>';
 function stgSaveState(id){ return '<span class="stg-save-state" id="'+id+'">'+STG_TICK+'Saved</span>'; }
 // One save confirmation for the whole surface. Replaces buttons that renamed themselves to
@@ -6166,7 +6214,7 @@ function stgSaved(id,ms){
 const SETTINGS_GROUPS=[
   {label:'Personal',         keys:['account','health']},
   {label:'Planning',         keys:['training','budget','habits']},
-  {label:'App',   keys:['appearance','weather','homelayout']},
+  {label:'App',   keys:['appearance','weather','homelayout','apps']},
   {label:'Support', keys:['export','replay']}
 ];
 
@@ -6244,6 +6292,11 @@ const SETTINGS_SECTIONS={
       return count(mobile)+' iPhone · '+count(desktop)+' desktop';
     }
   },
+  apps:{
+    label:'Daily apps', icon:'grid',
+    open:function(a){ openSettingsSection('apps',a); },
+    summary:function(){ return DAILY_APPS.length+' official links'; }
+  },
   export:{
     label:'Data & backup', icon:'download',
     open:function(a){ openSettingsSection('export',a); },
@@ -6301,6 +6354,10 @@ const SETTINGS_SEARCH=[
   {s:'weather',    label:'Weather source',  sub:'Right now', a:'stg-card-wx-now', keys:'temperature condition scene stale refresh live reading'},
   {s:'weather',    label:'Clear saved weather', sub:'Danger zone', a:'stg-card-wx-danger', keys:'delete remove coordinates location privacy wipe'},
   {s:'homelayout', label:'Home cards',      sub:'Dashboard', a:'stg-card-homelayout', keys:'widgets show hide order arrange dashboard layout wide column'},
+  {s:'apps', label:'Daily apps & projects', sub:'Official links', a:'stg-card-daily-apps', keys:'apps projects links urls addresses bookmark bookmarks download downloads install home screen iphone ipad web app'},
+  {s:'apps', label:'DAILY TV Remote',       sub:'iPhone remote', a:'stg-card-daily-apps', keys:'remote controller television tv iphone safari bookmark download install wifi companion'},
+  {s:'apps', label:'Daily on TV',           sub:'Official link', a:'stg-card-daily-apps', keys:'television tv big screen launcher remote browser maya usb'},
+  {s:'apps', label:'Manhua Hub',            sub:'Reading', a:'stg-card-daily-apps', keys:'manhua manhwa webtoon reader comic bookmark app'},
   {s:'export', label:'Export all data',     sub:'Backup',    a:'stg-card-backup',  keys:'json save file download copy everything'},
   {s:'export', label:'Import backup',       sub:'Restore',   a:'stg-card-restore', keys:'json restore load paste recover file upload'},
   {s:'export', label:'CSV export',          sub:'Spreadsheet export', a:'stg-card-csv', keys:'excel numbers sheets workout budget spreadsheet download'},
@@ -6528,7 +6585,7 @@ function updateDesktopSidebar(){
 // simply offset past the sidebar on desktop) — so there's no "stacked column" branch to break.
 // Only these keys mount a section from #settings-sections-store; Training, Budget and
 // "Run setup again" open their own screens (see SETTINGS_SECTIONS[*].open).
-const SETTINGS_SECTION_KEYS=['account','health','habits','appearance','weather','homelayout','export'];
+const SETTINGS_SECTION_KEYS=['account','health','habits','appearance','weather','homelayout','apps','export'];
 // Detail-view title = the registry label, so a rename lands on the landing row, the top bar
 // and the search subtitle at once. There is no second list to keep in step any more.
 function settingsTitle(key){ return (SETTINGS_SECTIONS[key]&&SETTINGS_SECTIONS[key].label)||key; }
@@ -6596,6 +6653,7 @@ function openSettingsSection(key,anchor){
   if(key==='appearance'){ const th=document.getElementById('theme-toggle'); if(th) th.checked=S.theme==='dark'; stgSyncTVMode(); renderAccentModeRow(); renderDayColorPickers(); }
   if(key==='weather'){ weatherPermissionState(function(s){ _weatherPerm=s; renderWeatherSection(); }); renderWeatherSection(); }
   if(key==='homelayout'){ homeLayoutEnter(); renderHomeLayoutSection(); }
+  if(key==='apps') renderDailyAppsSection();
   if(split){
     // No overlay and no back button: the nav column never leaves, so moving between
     // sections is one click instead of Back-then-forward. "Done" returns to the overview.

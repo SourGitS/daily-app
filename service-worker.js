@@ -466,7 +466,8 @@
 // v466: imported-content safety, conflict recovery, reliable AI actions and retained budget history.
 // v467: explicit TV mode with remote focus navigation and sofa-readable controls.
 // v468: Settings TV mode switch with a device-only remembered choice.
-const CACHE_NAME = 'daily-v468';
+// v469: Settings keeps the official Daily-family links and honest install/bookmark steps.
+const CACHE_NAME = 'daily-v469';
 importScripts('./js/notification-storage.js');
 importScripts('./js/cache-scope.js');
 

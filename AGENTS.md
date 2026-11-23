@@ -1,5 +1,12 @@
 # Daily — Agent Handoff
 
+## v469 Daily apps directory — 2026-11-23
+
+- Settings → Daily apps keeps the official addresses for Daily, Daily on TV, DAILY TV Remote and Manhua Hub in one always-available directory. Search terms including apps, projects, links, bookmark, download, remote, TV and iPhone reveal it on phone and desktop.
+- Each entry uses a visible HTTPS address, an accessible external link and honest bookmark/install guidance. Daily on TV is clearly the same Daily app in TV mode; Maya’s native launcher still comes from the USB. The iPhone remote uses Safari → Share → Add to Home Screen with Open as Web App off and currently requires iOS/Safari 26.4 or later. No APK, IPA or App Store download is promised.
+- The directory is static and read-only: it adds no saved preference, account field, cloud call or financial writer. Cache daily-v469. Unrelated Accounts export, Finance and Home working changes remain outside this release.
+- All 906 Node checks passed. Chrome and WebKit passed the Daily apps search/link/layout/focus/no-write journey at 390×844 and 1280×720; all four existing Settings TV-mode journeys also passed. The v468-to-v469 offline shell upgrade passed. Links were inspected without navigating synthetic test accounts to external sites; physical iPhone/TV installation remains pending.
+
 ## v468 Settings TV mode option — 2026-11-18
 
 - Settings → Appearance → TV mode provides an accessible On/Off switch, also findable by TV/remote/television searches. It applies without reload and keeps focus on the control. Appearance reflects toolbar Exit and history changes in place. Copy is concise; an unsuccessful device save gets a visible status instead of a false promise of persistence.
