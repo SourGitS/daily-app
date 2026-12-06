@@ -4497,6 +4497,18 @@ function checkSessionComplete(){
   }
 }
 
+function logPreviousExercise(name){
+  const before=S.workoutBase?.date || getLocalDate();
+  let previous=null;
+  for(const session of S.sessions){
+    if(!session.date || session.date>=before || (previous && session.date<previous.date)) continue;
+    const exercise=session.exercises?.find(ex=>ex.name===name);
+    const sets=exercise?.sets?.filter(statsIsWorkingSet);
+    if(sets?.length) previous={date:session.date,sets};
+  }
+  return previous;
+}
+
 function renderExCard(ex, ei){
   const done = S.checked.has(ei);
   // "Active" = the exercise you're on now. If you've tapped one (and it's still valid +
@@ -4520,31 +4532,20 @@ function renderExCard(ex, ei){
   // Dynamic set rows. Warmup is a per-set toggle (not positional); working sets are
   // numbered 1..n and show last session's working-set value (kg × reps) as a hint.
   const sets = S.setData[ex.name] || [];
-  const lastWork = lastWorkingSetsFor(type(S.dayIdx), ex.name);
+  const previous = logPreviousExercise(displayName);
+  const history = previous ? previous.sets.map(set=>fmtLoggedSet(set,unit)).join(' · ') : '';
   let workIdx = 0;
   const setRows = sets.map((s,si)=>{
     const isWarmup = s.type==='warmup';
     const minAttr = allowNeg ? 'min="-999"' : 'min="0"';
-    let numLabel, hint='';
-    if(isWarmup){
-      numLabel='W';
-    } else {
-      numLabel=String(++workIdx);
-      const lw=lastWork[workIdx-1];
-      // A timed bodyweight hold has no load, so "–kg × 45" reads as missing data. Show the
-      // duration alone unless weight was actually added.
-      if(lw && (lw.weight||lw.reps)){
-        hint = unit==='secs'
-          ? 'Last: '+(parseFloat(lw.weight)?lw.weight+'kg × ':'')+fmtSetAmount(lw.reps,'secs')
-          : 'Last: '+(lw.weight||'–')+'kg × '+(lw.reps||'–');
-      }
-    }
+    const prior = isWarmup ? null : previous?.sets[workIdx];
+    const numLabel = isWarmup ? 'W' : String(++workIdx);
     // iOS decimal keypad has no minus key. For exercises that allow negative loads (e.g. assisted
     // pullups), overlay a ± button inside the kg field so the sign can be set without a keyboard
     // minus — kept inside the input's grid cell so the row layout is unchanged.
     const kgInput = `<input class="set-kg" type="number" inputmode="decimal" ${minAttr} step="0.5" aria-label="${escAttr(displayName)} set ${si+1} weight in kg"
-        placeholder="${isWarmup?'bw':'kg'}" value="${s.weight}"
-        onfocus="focusExercise(${ei})" onchange="updSet(${ei},${si},'weight',this.value)">`;
+        placeholder="${escAttr(prior?.weight ?? (isWarmup?'bw':'kg'))}" value="${s.weight}"
+        onfocus="focusExercise(${ei})" oninput="logStartOnSetInput(this.value)" onchange="updSet(${ei},${si},'weight',this.value)">`;
     const kgCell = allowNeg
       ? `<div class="set-kg-wrap"><button type="button" tabindex="-1" class="set-sign-btn${(parseFloat(s.weight)<0||s.negPending)?' neg':''}" onmousedown="event.preventDefault()" onclick="toggleSetSign(${ei},${si})" aria-label="Toggle negative weight">±</button>${kgInput}</div>`
       : kgInput;
@@ -4554,11 +4555,10 @@ function renderExCard(ex, ei){
       ${kgCell}
       <input class="set-reps${unit==='secs'?' set-secs':''}" type="number" inputmode="numeric" min="0"
         aria-label="${escAttr(displayName)} set ${si+1} ${unit==='secs'?'seconds':'repetitions'}"
-        placeholder="${unit==='secs'?'secs':unit}" value="${s.reps}"
-        onfocus="focusExercise(${ei})" onchange="updSet(${ei},${si},'reps',this.value)">
+        placeholder="${escAttr(prior?.reps ?? unit)}" value="${s.reps}"
+        onfocus="focusExercise(${ei})" oninput="logStartOnSetInput(this.value)" onchange="updSet(${ei},${si},'reps',this.value)">
       <button class="set-check${s.done?' done':''}" onclick="toggleSetDone(${ei},${si})" aria-label="Mark set done">✓</button>
       <button class="set-delete-btn" onclick="delSet(${ei},${si})" aria-label="Delete set">×</button>
-      ${hint?`<div class="set-hint">${hint}</div>`:''}
     </div>`;
   }).join('');
 
@@ -4599,6 +4599,7 @@ function renderExCard(ex, ei){
     </div>
     ${logEditMode?`<div class="ex-order-controls"><button type="button" class="ex-drag-handle" aria-label="Reorder ${escAttr(displayName)}" title="Drag, or use Alt and arrow keys" onkeydown="if(event.altKey&&(event.key==='ArrowUp'||event.key==='ArrowDown')){event.preventDefault();logMoveExercise(${ei},event.key==='ArrowUp'?-1:1)}">⠿</button><span>Position ${ei+1} of ${exs.length}</span><button type="button" onclick="logMoveExercise(${ei},-1)" aria-label="Move ${escAttr(displayName)} up" ${ei===0?'disabled':''}>↑</button><button type="button" onclick="logMoveExercise(${ei},1)" aria-label="Move ${escAttr(displayName)} down" ${ei===exs.length-1?'disabled':''}>↓</button></div>`:''}
     <div class="ex-collapse-body"${collapsed?' style="height:0;opacity:0;overflow:hidden"':''}>
+      ${previous?`<div class="ex-last-time">Last time · ${escText(fmtDate(previous.date))}<br>${escText(history)}</div>`:''}
       <div class="set-col-labels" aria-hidden="true"><span>Set</span><span>kg</span><span>${unit==='secs'?'Seconds':'Reps'}</span></div>
       ${setRows}
       <div class="set-actions">

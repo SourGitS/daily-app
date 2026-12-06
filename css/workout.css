@@ -1463,3 +1463,5 @@ button.ov-day{cursor:pointer}
   #swap-modal .swap-search-row{gap:4px}
   #swap-modal #swap-muscle{height:36px}
 }
+
+.ex-last-time { margin: 4px 0 8px; color: var(--muted); font-size: 0.82rem; line-height: 1.45; }
