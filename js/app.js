@@ -4533,7 +4533,8 @@ function renderExCard(ex, ei){
   // numbered 1..n and show last session's working-set value (kg × reps) as a hint.
   const sets = S.setData[ex.name] || [];
   const previous = logPreviousExercise(displayName);
-  const history = previous ? previous.sets.map(set=>fmtLoggedSet(set,unit)).join(' · ') : '';
+  const history = previous?.sets.map(set=>
+    `<li>${escText(fmtLoggedSet(set,unit).replace('kg x ',' kg × '))}</li>`).join('');
   let workIdx = 0;
   const setRows = sets.map((s,si)=>{
     const isWarmup = s.type==='warmup';
@@ -4599,7 +4600,7 @@ function renderExCard(ex, ei){
     </div>
     ${logEditMode?`<div class="ex-order-controls"><button type="button" class="ex-drag-handle" aria-label="Reorder ${escAttr(displayName)}" title="Drag, or use Alt and arrow keys" onkeydown="if(event.altKey&&(event.key==='ArrowUp'||event.key==='ArrowDown')){event.preventDefault();logMoveExercise(${ei},event.key==='ArrowUp'?-1:1)}">⠿</button><span>Position ${ei+1} of ${exs.length}</span><button type="button" onclick="logMoveExercise(${ei},-1)" aria-label="Move ${escAttr(displayName)} up" ${ei===0?'disabled':''}>↑</button><button type="button" onclick="logMoveExercise(${ei},1)" aria-label="Move ${escAttr(displayName)} down" ${ei===exs.length-1?'disabled':''}>↓</button></div>`:''}
     <div class="ex-collapse-body"${collapsed?' style="height:0;opacity:0;overflow:hidden"':''}>
-      ${previous?`<div class="ex-last-time">Last time · ${escText(fmtDate(previous.date))}<br>${escText(history)}</div>`:''}
+      ${previous?`<div class="ex-last-time"><header><strong>Last time</strong><time datetime="${escAttr(previous.date)}">${escText(fmtDate(previous.date))}</time></header><ol aria-label="Previous working sets">${history}</ol></div>`:''}
       <div class="set-col-labels" aria-hidden="true"><span>Set</span><span>kg</span><span>${unit==='secs'?'Seconds':'Reps'}</span></div>
       ${setRows}
       <div class="set-actions">

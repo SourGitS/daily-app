@@ -1464,4 +1464,22 @@ button.ov-day{cursor:pointer}
   #swap-modal #swap-muscle{height:36px}
 }
 
-.ex-last-time { margin: 4px 0 8px; color: var(--muted); font-size: 0.82rem; line-height: 1.45; }
+.ex-last-time {
+  margin: 4px 0 12px;
+  padding: 8px 10px;
+  border-inline-start: 2px solid var(--border);
+  color: var(--muted);
+}
+.ex-last-time header, .ex-last-time ol { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.ex-last-time header { justify-content: space-between; font-size: 12px; }
+.ex-last-time strong { color: var(--text); font-weight: 600; }
+.ex-last-time ol { list-style: none; padding: 0; margin: 5px 0 0; }
+.ex-last-time li {
+  padding: 3px 7px;
+  border-radius: 6px;
+  background: var(--track);
+  color: var(--text);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
