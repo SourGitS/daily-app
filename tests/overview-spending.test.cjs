@@ -182,8 +182,8 @@ test('a period with recorded spending and no income shows an honest difference w
 test('date-filtered detail includes bank source references and counts a linked transfer once',()=>{
   const c=fixture({txnData:[expense('purchase','2026-11-07',10,{merchant:'<shop>',source:{file:'<bank>.csv',row:9}})],
     ledgerData:[event('transfer','2026-11-06','transfer',50,{fromAcctId:'cash',toAcctId:'save',accountMovementId:'posted'}),event('deleted','2026-11-07','income',500,{deletedAt:1})],
-    acctRecordedTransfers:()=>[event('posted','2026-11-06','transfer',50,{ledgerId:'transfer'}),event('other','2026-11-05','transfer',20)],
-    loadAccounts:()=>[{id:'cash',name:'Everyday'},{id:'save',name:'Savings'}]});
+    loadAccounts:()=>[{id:'cash',name:'Everyday',balanceMovements:[event('posted','2026-11-06','transfer',50,{ledgerId:'transfer'}),event('other','2026-11-05','transfer',20)]},{id:'save',name:'Savings'}]});
+  vm.runInContext(fs.readFileSync('js/accounts-tools.js','utf8'),c);
   const range={start:'2026-11-01',end:'2026-11-07'},rows=c.budOvRangeEntries(range),html=c.budOvRangeRecordsHtml(range);
   assert.deepEqual(plain(rows.map(r=>r.id)),['purchase','transfer','other']);
   assert.match(html,/&lt;shop&gt;/);assert.match(html,/&lt;bank&gt;.csv · row 9/);assert.match(html,/Everyday → Savings/);assert.doesNotMatch(html,/<shop>|<bank>/);

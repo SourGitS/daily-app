@@ -44,7 +44,7 @@ async function saveOptionalStores() {
   saveDayCustom();
   saveCustomMuscles(['sample']);
   saveLibHidden(['sample exercise']);
-  saveHabitsLog();
+  toggleHabit(0);
   dailyAISaveRequest({id:'synthetic-backup-request',status:'undone'});
   kitShopToggleRecipe(kitLoadRecipes()[0].id);
   kitShopSaveSelected();

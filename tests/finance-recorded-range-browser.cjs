@@ -12,6 +12,8 @@ const snapshot=()=>({stores:Object.fromEntries(Array.from({length:localStorage.l
    for(const width of [320,390,1024,1440].filter(n=>!process.env.DAILY_RANGE_WIDTH||Number(process.env.DAILY_RANGE_WIDTH)===n))for(const theme of ['dark','light'].filter(n=>!process.env.DAILY_RANGE_THEME||process.env.DAILY_RANGE_THEME===n)){
     const context=await browser.newContext({viewport:{width,height:950},timezoneId:'Australia/Sydney',reducedMotion:'reduce'});
     await plannerFixture()(context);const page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
+    // This fixture expects the purchase four days earlier to be inside the same calendar month.
+    await page.clock.setFixedTime(new Date('2026-11-18T01:00:00Z'));
     await page.goto(fixtureURL+'?preview&finance-links&overview&ui=journal');await page.getByText(/Local preview · sample money only/).waitFor();
     const dates=await page.evaluate(theme=>{
      S.theme=theme;applyTheme();

@@ -1055,6 +1055,12 @@ button.ov-day{cursor:pointer}
 .ldh-enter{animation:hero-enter 0.38s cubic-bezier(0.22,0.61,0.36,1) both,gradient-breathe 3.5s ease-in-out 0.38s infinite}
 .ex-card-enter{animation:card-enter 0.35s cubic-bezier(0.22,0.61,0.36,1) both}
 
+@media (prefers-reduced-motion:reduce){
+  .celebrate-ring,.check-btn-ripple::after{display:none}
+  .row-save-flash,.set-row-sweep,.ex-card-done-glow,.ex-card-enter,
+  .ldh-breathe,.ldh-enter,.ldh-badge-animate,.ldh-bar-animate{animation:none}
+}
+
 /* ══════════════════════════════════════════════════════════════════
    LANDSCAPE PHONE — Log (the screen this mode is really for)
    ══════════════════════════════════════════════════════════════════

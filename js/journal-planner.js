@@ -304,12 +304,8 @@ function jrnPlannerKey(event,date){
  event.preventDefault();jrnPlannerPick(jrnPlannerAdd(date,delta),true);
 }
 function jrnPlannerOpen(id,kind){
- jrnPlannerState.returnToCalendar=true;jrnOpenEditor(id,kind);
- if(!id&&jrnEdPending){
-  if(kind==='note'){jrnEdPending={...jrnEdPending,dateType:'reminder',dueDate:jrnPlannerState.date};}
-  else jrnEdPending={...jrnEdPending,dateAbout:jrnPlannerState.date};
-  jrnEdRenderFoot();
- }
+ jrnPlannerState.returnToCalendar=true;
+ jrnOpenEditor(id,kind,jrnPlannerState.date);
 }
 function jrnPlannerEditorOpen(){jrnPlannerState.view='writing';}
 function jrnPlannerEditorClosed(){if(jrnPlannerState.returnToCalendar){jrnPlannerState.view='calendar';jrnPlannerState.returnToCalendar=false;}}

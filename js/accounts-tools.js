@@ -106,9 +106,17 @@ function acctStatementConfirm(){
 }
 function acctTransferSource(a){return a&&!a.archivedAt&&a.type==='asset'&&(!a.category||['cash','savings'].includes(a.category));}
 function acctTransferRecorded(list,key){return !!(key&&list.some(a=>(a.balanceMovements||[]).some(r=>r.budgetKey===key)));}
-function acctRecordedTransfers(){
+function acctRecordedTransfers(list=loadAccounts(),ledgerTransfers=[]){
   const records=new Map();
-  loadAccounts().forEach(a=>(a.balanceMovements||[]).forEach(r=>{if(r&&r.id&&r.status!=='void'&&!records.has(r.id))records.set(r.id,{...r,kind:'transfer'});}));
+  const ledgerIds=new Set(ledgerTransfers.map(r=>r.id).filter(Boolean));
+  const linked=new Set(ledgerTransfers.map(r=>r.accountMovementId).filter(Boolean));
+  for(const account of list){
+    for(const r of account?.balanceMovements||[]){
+      if(!r?.id||r.status==='void'||r.deletedAt||records.has(r.id))continue;
+      if(ledgerIds.has(r.id)||ledgerIds.has(r.ledgerId)||linked.has(r.id))continue;
+      records.set(r.id,{...r,kind:'transfer'});
+    }
+  }
   return [...records.values()];
 }
 function acctTransferOpen(proposal){

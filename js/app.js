@@ -355,6 +355,34 @@ function syncTrack(ref){ if(ref&&typeof ref.off==='function') _syncRefs.push(ref
 function syncDetachAll(){
   _syncRefs.splice(0).forEach(r=>{ try{ r.off(); }catch(e){} });
 }
+// Redrawing these views can replace the control being edited. Firebase value events carry
+// the complete budget snapshot, so retaining the latest one also retains earlier changes.
+function syncBudgetWeeksWhenReady(ref, receive){
+  let pending=null,closed=false;
+  function editing(){
+    const field=document.activeElement;
+    if(!['budget','home','stats'].includes(S.view)||!field?.closest('#view-'+S.view))return false;
+    return field.matches('textarea,select,[contenteditable="true"]')||
+      field.tagName==='INPUT'&&!['button','checkbox','radio','range','submit'].includes(field.type);
+  }
+  function flush(){
+    if(!pending||editing())return;
+    const data=pending;
+    pending=null;
+    receive(data);
+  }
+  function onFocusOut(){if(pending)queueMicrotask(flush);}
+  document.addEventListener('focusout',onFocusOut);
+  syncTrack({off(){closed=true;pending=null;document.removeEventListener('focusout',onFocusOut);}});
+  ref.on('value',snap=>{
+    if(closed)return;
+    const data=snap.val();
+    pending=null;
+    if(!data)return;
+    if(editing()&&!dailyRestoreCutoff(data))pending=data;
+    else receive(data);
+  });
+}
 function setSyncStatus(txt){
   const conflict=typeof dailyFinanceConflicts!=='undefined'&&dailyFinanceConflicts.size>0;
   const recovery=typeof dailyBlobRecoveryKeys==='function'&&dailyBlobRecoveryKeys().length>0;
@@ -591,11 +619,11 @@ if(firebaseReady){
     habitsRef.once('value').then(snap=>{
       try{
         const local = JSON.parse(localStorage.getItem('daily_habits')||'null');
-        if(!snap.exists() && local) fbSeedIfEmpty(habitsRef, local);
+        if(!snap.exists() && local && !habitStored()) fbSeedIfEmpty(habitsRef, local);
       }catch(e){ console.warn('habits seed failed',e); }
     }).catch(e=>console.warn('habits sync error',e));
     habitsRef.on('value', snap=>{
-      if(!snap.val()) return;
+      if(!snap.val() || habitStored()) return;
       syncApply(()=>{
         localStorage.setItem('daily_habits', JSON.stringify(dailyRestoreUnwrap(snap.val())));
         habitsData=loadHabits();
@@ -635,12 +663,7 @@ if(firebaseReady){
       }
     }).catch(()=>setSyncStatus('Sync failed'));
     budDataRef = syncTrack(db.ref('users/'+user.uid+'/budgetData'));
-    budDataRef.on('value', snap=>{
-      const data=snap.val();
-      if(data){
-        const active=document.activeElement;
-        const editing=active&&(active.tagName==='INPUT'||active.tagName==='TEXTAREA');
-        if(editing&&!dailyRestoreCutoff(data)) return;
+    syncBudgetWeeksWhenReady(budDataRef,data=>{
         syncApply(()=>{
         const scrubbed=scrubSavingsTarget(data); // strip the removed savings target from incoming cloud data
         // Merge per week (newer updatedAt wins) rather than adopting the cloud blob
@@ -659,7 +682,6 @@ if(firebaseReady){
         if(S.view==='home') renderHome();
         if(S.view==='stats') refreshStatsForData(['overview','review','finance']);
         });
-      }
     });
 
     // Sync budget config (income streams + fixed + variable expenses)
@@ -767,7 +789,8 @@ if(firebaseReady){
     syncTrack(syncBlobListen(user.uid,'homeOrder','daily_home_order',()=>{ if(S.view==='home'&&typeof renderHome==='function') renderHome(); })); // legacy order (seed source)
     syncTrack(syncHomeLayoutListen(user.uid,()=>{ if(S.view==='home'&&typeof renderHome==='function') renderHome(); if(_activeSettingsKey==='homelayout'&&typeof renderHomeLayoutSection==='function') renderHomeLayoutSection(); }));
     if(typeof categoryAttachSync==='function') categoryAttachSync(user.uid);
-    syncBlobListen(user.uid,'habitsLog','daily_habits_log',()=>{ try{ habitsLog=loadHabitsLog(); }catch(e){} if(typeof refreshHabitsUI==='function') refreshHabitsUI(); });
+    syncTrack(syncBlobListen(user.uid,'habitsLog','daily_habits_log',()=>{ if(!habitStored()){habitsLog=loadHabitsLog();refreshHabitsUI();} }));
+    syncTrack(habitAttach(user.uid));
     syncBlobListen(user.uid,'dynamicColours','daily_dynamic_colours',()=>{ if(typeof applyDayColour==='function') applyDayColour(); });
     syncBlobListen(user.uid,'dayColors','daily_day_colors',()=>{ if(typeof applyDayColour==='function') applyDayColour(); if(S.view==='settings'&&typeof renderDayColorPickers==='function') renderDayColorPickers(); });
     syncBlobListen(user.uid,'accentFavourites','daily_accent_favourites',()=>{ if(S.view==='settings'&&typeof renderDayColorPickers==='function') renderDayColorPickers(); });
@@ -856,7 +879,7 @@ if(firebaseReady){
     syncTrack(wkrAttachSync(user.uid));
     // Authentication alone does not mean restored data has arrived. In particular, the
     // onboarding Finish button must not save a draft over a still-loading training split.
-    const restorePaths=new Set(['sessions','weights','profile',...SYNC_BLOB_REG.map(b=>b.path)]);
+    const restorePaths=new Set(['sessions','weights','profile','habits','habitRecords',...SYNC_BLOB_REG.map(b=>b.path)]);
     Promise.all([...restorePaths].map(path=>db.ref('users/'+user.uid+'/'+path).once('value'))).then(()=>{
       // Still the right account? An account switch mid-read must not mark the NEW account ready
       // on the strength of the old one's data.
@@ -1114,6 +1137,10 @@ function jrnNormalise(rec){
   let tags = Array.isArray(rec.tags) ? rec.tags.filter(t=>typeof t==='string'&&t) : [];
   if(legacy && !tags.length) tags=[rec.type==='work'?'work':'personal'];
   const about=String(rec.dateAbout||'');
+  const stamps=rec.textUpdatedAt;
+  const textUpdatedAt=stamps&&['title','body'].every(key=>
+    Number.isSafeInteger(stamps[key])&&stamps[key]>=0&&stamps[key]<=updatedAt
+  )?{title:stamps.title,body:stamps.body}:null;
   return {
     id,
     schemaVersion: JRN_SCHEMA,
@@ -1123,6 +1150,7 @@ function jrnNormalise(rec){
     dateAbout: /^\d{4}-\d{2}-\d{2}$/.test(about) ? about : '',
     createdAt,
     updatedAt,
+    ...(textUpdatedAt?{textUpdatedAt}:{}),
     deletedAt: pos(rec.deletedAt, null),
     mood: (Number(rec.mood)>=1&&Number(rec.mood)<=5) ? Math.round(Number(rec.mood)) : null,
     tags,
@@ -1148,7 +1176,7 @@ function jrnTrash(){
 }
 // Local write only. lsSaveTS keeps the STORE timestamp boot-safe; the per-record updatedAt is
 // stamped in jrnPut, which only ever runs from a user action.
-function jrnSaveLocal(arr){ lsSaveTS('wt_notes', arr, 'wt_notes_ts', null); }
+function jrnSaveLocal(arr){ return lsSaveTS('wt_notes', arr, 'wt_notes_ts', null); }
 function jrnRef(){
   return (firebaseReady&&auth&&auth.currentUser&&db) ? db.ref('users/'+auth.currentUser.uid+'/notes') : null;
 }
@@ -1160,17 +1188,24 @@ function jrnPushOne(rec){
 }
 function jrnCommitNote(ref,rec){
   return ref.child(rec.id).transaction(current=>{
-    if(current&&Math.max(Number(current.updatedAt)||0,Number(current.deletedAt)||0)>=rec.updatedAt)return;
-    return rec;
+    if(!current)return rec;
+    const merged=jrnMergeRecord(rec,current);
+    if(merged!==current)return merged;
   },undefined,false).catch(()=>setSyncStatus('Sync failed'));
 }
 function jrnPut(rec){
-  const out=jrnNormalise(Object.assign({}, rec, {schemaVersion:JRN_SCHEMA, updatedAt:Date.now()}));
-  if(!out) return null;
   const arr=loadNotes();
-  const i=arr.findIndex(r=>r.id===out.id);
+  const i=arr.findIndex(r=>r.id===rec?.id),previous=arr[i];
+  const updatedAt=Math.max(Date.now(),(previous?.updatedAt||0)+1);
+  const out=jrnNormalise(Object.assign({}, rec, {schemaVersion:JRN_SCHEMA, updatedAt}));
+  if(!out)return null;
+  out.textUpdatedAt={};
+  for(const key of ['title','body']){
+    out.textUpdatedAt[key]=previous&&previous[key]===out[key]
+      ?previous.textUpdatedAt?.[key]??previous.updatedAt:updatedAt;
+  }
   if(i>=0) arr[i]=out; else arr.push(out);
-  jrnSaveLocal(arr);
+  if(!jrnSaveLocal(arr))return null;
   jrnPushOne(out);
   return out;
 }
@@ -1188,14 +1223,31 @@ function jrnRestore(id){
   if(!rec||!rec.deletedAt) return null;
   return jrnPut(Object.assign({}, rec, {deletedAt:null}));
 }
-// Union by id, newer updatedAt wins. A tie keeps the cloud copy, matching mergeBudgetWeeks.
+// The record timestamp orders metadata and deletions. Independent title/body edits
+// carry their own stamps, including offline writes replayed when a device reconnects.
+function jrnMergeRecord(local,cloud){
+  const newest=Math.max(local.updatedAt||0,local.deletedAt||0)>Math.max(cloud.updatedAt||0,cloud.deletedAt||0)?local:cloud;
+  if(local.deletedAt||cloud.deletedAt||(!local.textUpdatedAt&&!cloud.textUpdatedAt))return newest;
+  const merged={...newest,textUpdatedAt:{}};
+  for(const key of ['title','body']){
+    const a=local.textUpdatedAt?.[key]??local.updatedAt??0,b=cloud.textUpdatedAt?.[key]??cloud.updatedAt??0;
+    merged[key]=(a>b?local:cloud)[key]||'';
+    merged.textUpdatedAt[key]=Math.max(a,b);
+  }
+  // Returning the exact server object tells the transaction there is nothing to write.
+  if(newest===cloud&&['title','body'].every(key=>
+    merged[key]===(cloud[key]||'')&&merged.textUpdatedAt[key]===(cloud.textUpdatedAt?.[key]??cloud.updatedAt??0)
+  ))return cloud;
+  return merged;
+}
 function jrnMerge(localArr, cloudArr){
   const map={}, localNewer=[];
   (cloudArr||[]).forEach(r=>{ if(r&&r.id) map[r.id]=r; });
   (localArr||[]).forEach(r=>{
     if(!r||!r.id) return;
     const c=map[r.id];
-    if(!c || (r.updatedAt||0)>(c.updatedAt||0)){ map[r.id]=r; localNewer.push(r); }
+    const merged=c?jrnMergeRecord(r,c):r;
+    if(merged!==c){ map[r.id]=merged; localNewer.push(merged); }
   });
   return {records:Object.values(map), localNewer};
 }
@@ -1220,7 +1272,7 @@ function jrnAttachSync(uid){
     const local=loadNotes();
     const cutoff=dailyRestoreCutoff(val);
     const m=jrnMerge(dailyAfterRestore(local,cutoff,wtRecordTime),dailyAfterRestore(cloud,cutoff,wtRecordTime));
-    const sig=a=>JSON.stringify(a.map(r=>r.id+':'+r.updatedAt).sort());
+    const sig=a=>JSON.stringify(a.map(r=>[r.id,r.updatedAt,r.title,r.body,r.textUpdatedAt?.title,r.textUpdatedAt?.body]).sort((a,b)=>String(a[0]).localeCompare(String(b[0]))));
     const changed = sig(local)!==sig(m.records);
     if(changed) jrnSaveLocal(m.records);
     if(wasArray){
@@ -1261,7 +1313,7 @@ function saveSavingsLog(){
 }
 // savRef is let-scoped to the auth callback, so referencing it from this global function threw
 // a ReferenceError that the old try/catch swallowed — the cloud write silently never ran, so
-// edits never synced to other devices. Write to the ref by uid instead (same fix as pushHabits).
+// edits never synced to other devices. Write to the signed-in user’s ref directly.
 // The age of one savings entry. Its own field, not updatedAt/deletedAt — this collection
 // predates those and stamps `t`.
 function savingsTime(e){ return Number(e&&e.t)||0; }
@@ -1321,6 +1373,9 @@ const S = {
   personalInfo: loadPersonalInfo(),
   dailyLog: loadDailyLog(),
   sessionNote: '',
+  workoutBase: null,
+  workoutDraftId: null,
+  workoutEdited: false,
   swapTarget: null,
   chart: null,
   weightChart: null,
@@ -2140,6 +2195,7 @@ function rtStart(){
 }
 function startWorkout(){
   if(S.sessionStart) return;
+  if(S.workoutBase?.completed && !logDraftTouchedSinceSave()) initDay(S.dayIdx);
   S.sessionStart=Date.now();
   rtStartUi();
   saveSetData();
@@ -2277,6 +2333,10 @@ function rtStopUi(){rtUiWanted=false;rtSyncRefresh();}
 document.addEventListener('visibilitychange',()=>{
   rtSyncRefresh();
   if(document.hidden) return;
+  if(S.workoutBase && S.workoutBase.date!==getLocalDate() && !logDraftTouchedSinceSave()){
+    initDay(suggestDay());
+    if(S.view==='log' && logSubTab==='today') renderLogToday();
+  }
   if(rtRunning) rtUpdateDisplay(rtGetElapsed());
   rtUpdateSessionLabels();
 });
@@ -2361,6 +2421,9 @@ function suggestDay(){
 // ── Init day ─────────────────────────────────────────────────────
 function initDay(idx){
   S.dayIdx = idx;
+  S.workoutBase = null;
+  S.workoutDraftId = null;
+  S.workoutEdited = false;
   S.checked = new Set();
   S.sessionNote = '';
   S.sessionStart = null;
@@ -2949,6 +3012,7 @@ let jrnListsDirty=false;
 const JRN_SPLIT_MIN=1240;
 let jrnCalMonth=null;
 let jrnEdId=null, jrnEdPending=null, jrnEdTimer=null, jrnEdStatusTimer=null, jrnEdTagsOpen=false;
+let jrnEdRetry=false;
 const JRN_MEANINGFUL_KEYS=['mood','tags','pinned','title','body'];
 let _jrnResizeT=null;
 
@@ -4612,7 +4676,14 @@ function renderExCard(ex, ei){
   </div>`;
 }
 
-function selectDay(idx){ logEditMode=false; activeExIdx=-1; exCollapsed.clear(); initDay(idx); saveSetData(); rtResetAll(); dismissPostSaveWeight(); renderLog(true); rtUpdateSessionLabels(); }
+function selectDay(idx){
+  if(idx===S.dayIdx) return;
+  logConfirmSplitChange(()=>{
+    logEditMode=false; activeExIdx=-1; exCollapsed.clear();
+    initDay(idx); saveSetData(); rtResetAll(); dismissPostSaveWeight();
+    renderLog(true); rtUpdateSessionLabels();
+  },'days');
+}
 // Day hero arrows — wrap around the split's schedule; centre taps back to today's suggested day.
 function logDayStep(dir){ const n=scheduleLen(); selectDay(((S.dayIdx+dir)%n+n)%n); }
 function logGoToday(){ selectDay(suggestDay()); }
@@ -4640,6 +4711,13 @@ function recomputeChecked(){
     if(work.length>0 && work.every(s=>s.done)) S.checked.add(ei);
   });
 }
+// Hiding the Start button on blur can move a just-pressed checkmark before
+// the click lands. Start the clock while the user is still typing instead.
+function logStartOnSetInput(value){
+  if(S.sessionStart || !String(value).trim()) return;
+  S.sessionStart=Date.now();
+  rtStartUi();
+}
 function updSet(ei, si, field, val){
   const ex = type(S.dayIdx).exercises[ei];
   if(!S.setData[ex.name]||!S.setData[ex.name][si]) return;
@@ -4652,15 +4730,11 @@ function updSet(ei, si, field, val){
     if(!isNaN(n) && n!==0) s.negPending=false; // sign now lives in the value itself
   }
   s[field] = val;
-  if(!S.sessionStart && String(val).trim()){
-    S.sessionStart = Date.now(); // first set logged starts the session timer
-    rtStartUi();
-    rtUpdateSessionLabels();
-  }
+  logStartOnSetInput(val);
   saveSetData();
   if(field==='weight' && exerciseAllowsNegative(ex)) refreshSetSign(ei, si); // reflect the applied sign
   // Sweep an accent flash across the row so the commit is visible (change fires on blur/enter).
-  if(String(val).trim()){
+  if(String(val).trim() && !layoutReducedMotion()){
     const card=document.getElementById('ec'+ei);
     const row=card && card.querySelectorAll('.set-row')[si];
     if(row){
@@ -4719,8 +4793,8 @@ function toggleWarmup(ei, si){
 function toggleSetDone(ei, si){
   const ex = type(S.dayIdx).exercises[ei];
   const s = S.setData[ex.name] && S.setData[ex.name][si]; if(!s) return;
-  if(!s.done && !String(s.weight||'').trim() && !String(s.reps||'').trim()){
-    showToast('Enter weight or reps first');
+  if(!s.done && !(parseInt(s.reps)>0)){
+    showToast(exerciseUnit(ex)==='secs'?'Enter seconds first':'Enter reps first');
     haptic(20);
     return;
   }
@@ -4730,12 +4804,13 @@ function toggleSetDone(ei, si){
   const nowDone = S.checked.has(ei);
   const exList = type(S.dayIdx).exercises;
   const dayComplete = justMarkedDone && exList.length > 0 && S.checked.size === exList.length;
+  const motion=!layoutReducedMotion();
   renderLog();
 
   // Micro-interactions on freshly rendered DOM nodes
   if(justMarkedDone){
     const card = document.getElementById('ec'+ei);
-    if(card){
+    if(card && motion){
       const rows = card.querySelectorAll('.set-row');
       const row = rows[si];
       if(row){
@@ -4756,11 +4831,10 @@ function toggleSetDone(ei, si){
     }
   }
 
-  // Day complete — 5 celebration rings scattered across the viewport
   if(dayComplete){
     showToast('Day complete 🎉');
     haptic([60, 40, 60]);
-    for(let i=0;i<5;i++){
+    for(let i=0;motion && i<5;i++){
       const ring=document.createElement('div');
       ring.className='celebrate-ring';
       ring.style.top=(20+Math.random()*60)+'vh';
@@ -4770,7 +4844,7 @@ function toggleSetDone(ei, si){
       setTimeout(()=>ring.remove(), 700+i*80);
     }
     const barFill=document.querySelector('.ldh-bar-fill');
-    if(barFill){ barFill.style.transition='opacity 0.15s'; barFill.style.opacity='0.3'; setTimeout(()=>{ barFill.style.opacity=''; barFill.style.transition=''; }, 250); }
+    if(barFill && motion){ barFill.style.transition='opacity 0.15s'; barFill.style.opacity='0.3'; setTimeout(()=>{ barFill.style.opacity=''; barFill.style.transition=''; }, 250); }
   }
 
   if(nowDone){ setTimeout(()=>{ exCollapsed.add(ei); renderLog(); }, 400); } // auto-collapse when complete
@@ -4780,10 +4854,12 @@ function toggleSetDone(ei, si){
 // S.setData is rebuilt fresh by initDay and was lost on refresh. Persist the current
 // day's in-progress sets (incl. warmup/done) so a reload mid-workout restores them.
 function saveSetData(){
+  S.workoutEdited=true;
   try{
     localStorage.setItem('wt_setdata', JSON.stringify({
       date:getLocalDate(), dayIdx:S.dayIdx, setData:S.setData,
       checked:[...S.checked], sessionStart:S.sessionStart, note:S.sessionNote,
+      workoutBase:S.workoutBase, workoutDraftId:S.workoutDraftId,
       sessionAdds:S.sessionAdds // keep session-only adds visible across a same-day reload
     }));
   }catch(e){}
@@ -4798,14 +4874,33 @@ function restoreSetData(){
     S.checked=new Set(o.checked||[]);
     S.sessionStart=o.sessionStart||null;
     S.sessionNote=o.note||'';
+    const noteEl=document.getElementById('session-note');
+    if(noteEl) noteEl.value=S.sessionNote;
+    S.workoutBase=o.workoutBase?.id && o.workoutBase.signature ? o.workoutBase : null;
+    S.workoutDraftId=o.workoutDraftId||null;
+    S.workoutEdited=true;
     S.sessionAdds=Array.isArray(o.sessionAdds)?o.sessionAdds:[]; // restore same-day session-only adds
     return true;
   }catch(e){ return false; }
 }
 function clearSetData(){ try{ localStorage.removeItem('wt_setdata'); }catch(e){} }
 
+// Effort can be rated independently after a save. Guard the workout fields that
+// a continuation replaces, while preserving any later effort or other metadata.
+function workoutRevision(s){
+  return JSON.stringify([s.date,s.dayNum,s.sessionType,s.duration||0,s.note||'',s.completed,
+    (s.exercises||[]).map(ex=>[ex.name,ex.muscle,ex.unit,
+      (ex.sets||[]).map(set=>[set.weight,set.reps,set.type])])]);
+}
+function logRememberSavedWorkout(session){
+  S.workoutBase={id:session.id,date:session.date,note:session.note||'',completed:session.completed,signature:workoutRevision(session)};
+  S.workoutDraftId=session.id;
+  S.workoutEdited=false;
+}
+
 // ── Save session ─────────────────────────────────────────────────
 function saveSession(){
+  if(S.workoutBase && !logDraftTouchedSinceSave()) return;
   const t = type(S.dayIdx);
   // In-session set data is keyed by the ORIGINAL program name (ex.name); the swap only
   // changed what's displayed. Record each exercise under its SWAPPED name (dn) so history
@@ -4826,7 +4921,7 @@ function saveSession(){
       unitSource:libEx?'library':'inferred',
       sets:S.setData[ex.name]
         .map(s=>({weight:parseFloat(s.weight)||0, reps:parseInt(s.reps)||0, type:s.type==='warmup'?'warmup':'working'}))
-        .filter(s=>s.weight!==0||s.reps>0)
+        .filter(s=>s.reps>0)
     };
   }).filter(ex=>ex.sets.length>0);
 
@@ -4837,34 +4932,43 @@ function saveSession(){
   }
 
   const note = S.sessionNote.trim();
+  const base=S.workoutBase;
+  const previous=base && load().find(record=>String(record.id)===String(base.id));
+  if(base && (!previous || workoutRevision(previous)!==base.signature)){
+    showToast('The saved workout changed. Your draft is still open.');
+    return;
+  }
+  if(!S.workoutDraftId) S.workoutDraftId=previous?.id || (globalThis.crypto?.randomUUID?.() ?? ('workout_'+Date.now()+'_'+Math.random().toString(36).slice(2)));
   const sessionObj = {
-    id: Date.now().toString(),
-    date: getLocalDate(),
+    ...previous,
+    id: S.workoutDraftId,
+    date: previous?.date || getLocalDate(),
     dayNum: S.dayIdx+1,
     sessionType: t.name,
-    duration: getDurationMins(),
+    duration: (Number(previous?.duration)||0) + getDurationMins(),
     exercises,
     completed: t.exercises.length>0 && S.checked.size===t.exercises.length
   };
-  if(note) sessionObj.note = note;
+  if(note) sessionObj.note=note; else delete sessionObj.note;
 
-  S.sessions.push(sessionObj);
-  if(!persist([String(sessionObj.id)])) return;
+  const before=S.sessions;
+  const index=previous ? before.findIndex(row=>String(row.id)===String(previous.id)) : -1;
+  S.sessions=before.slice();
+  if(index<0) S.sessions.push(sessionObj); else S.sessions[index]=sessionObj;
+  if(!persist([String(sessionObj.id)])){ S.sessions=before; return; }
+  logRememberSavedWorkout(sessionObj);
   if(typeof dailyNotifyWorkoutSaved==='function')dailyNotifyWorkoutSaved(sessionObj.date).catch(()=>{});
   updateNavBadges();
 
   // Progressive overload check
-  const poSuggestions = checkPO(S.sessions[S.sessions.length-1]);
+  const poSuggestions = checkPO(sessionObj);
 
-  // Reset note, session timer and rest stopwatch
-  S.sessionNote = '';
+  // Keep the displayed rows and note for explicit continuation. This save ends
+  // the timed segment. Any later timed segment adds to the same session.
   S.sessionStart = null;
-  S.sessionAdds = []; // session-only adds are now in this date's history; don't carry them forward
   clearSetData(); // saved now — drop the in-progress copy so a reload starts fresh
   rtResetAll();
   rtUpdateSessionLabels();
-  const noteEl = document.getElementById('session-note');
-  if(noteEl) noteEl.value = '';
 
   // Success feedback
   const btn = document.getElementById('save-btn');
@@ -5033,12 +5137,11 @@ function buildWeekReviewHTML(){
     const dayNames=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
     const rows=wkDates.map((date,i)=>{
       if(date>todayStr) return '';
-      const done=(habitsLog[date]||[]).length;
-      const n=habitsData.length;
-      const col=done===0?'var(--muted)':done>=n?'var(--success)':'var(--warn)';
+      const {done,count:n}=habitDaySummary(date);
+      const col=done===null||n===null?'var(--muted)':n>0&&done===n?'var(--success)':'var(--warn)';
       return '<div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--border);font-size:13px">'
         +'<span style="color:var(--muted)">'+dayNames[i]+' '+fmtDate(date)+'</span>'
-        +'<span style="font-weight:600;color:'+col+'">'+done+'/'+n+'</span>'
+        +'<span style="font-weight:600;color:'+col+'">'+(done===null?'No habit log':n===null?done+' completed':done+'/'+n)+'</span>'
         +'</div>';
     }).filter(Boolean).join('');
     habitsModalHTML='<div><div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;color:var(--muted);margin-bottom:4px">Habits</div>'
@@ -7316,7 +7419,7 @@ function exportAllData(){
     // expanded, and the sidebar it belongs to only exists on a laptop; daily_budget_ui is
     // which spending breakdown the Budget week is showing. None mean anything on another
     // device.
-    if(key && (/^(daily_weather_cache|daily_weather_forecast_mobile|daily_planner_period|daily_planner_guest_tasks|daily_pantry_ui|daily_nav_ui|daily_budget_ui|daily_finance_pending_|daily_finance_seen_|daily_blob_pending_)/.test(key)||key.endsWith('_restore_ts'))) continue;
+    if(key && (/^(daily_weather_cache|daily_weather_forecast_mobile|daily_planner_period|daily_planner_guest_tasks|daily_habit_guest_import|daily_pantry_ui|daily_nav_ui|daily_budget_ui|daily_finance_pending_|daily_finance_seen_|daily_blob_pending_)/.test(key)||key.endsWith('_restore_ts'))) continue;
     if(key && /^(daily_|wt_|kitchen_)/.test(key)) data[key]=localStorage.getItem(key);
   }
   const backup={ app:'daily', version:1, exported:new Date().toISOString(), data };
@@ -12288,13 +12391,8 @@ function getBudWeekData(key){
   };
 }
 function getMonthDate(offset){
-  if(typeof budPeriodActive==='function'&&budPeriodActive()){
-    const today=localMidnight(getLocalDate());return new Date(today.getFullYear(),today.getMonth()+offset,1);
-  }
-  // Anchor to the current week's Monday so the default month matches where the latest
-  // week data lives (e.g. if today is Wed Jul 2, Monday was Jun 29 → default month = June).
-  const mon=getMondayOf(0);
-  return new Date(mon.getFullYear(),mon.getMonth()+offset,1);
+  const today=localMidnight(getLocalDate());
+  return new Date(today.getFullYear(),today.getMonth()+offset,1);
 }
 function getMondaysInMonth(monthDate){
   const year=monthDate.getFullYear(),month=monthDate.getMonth();
@@ -13012,7 +13110,7 @@ function ledgerNormaliseSource(src){
 // combined, which is what stops the "netted twice" failure.
 function ledgerReimbursementsFor(txnId){
   if(!txnId) return [];
-  return ledgerOf('reimbursement').filter(r=>String(r.expenseId||'')===String(txnId));
+  return ledgerOf('reimbursement').filter(r=>!r.deletedAt&&String(r.expenseId||'')===String(txnId));
 }
 function ledgerReimbursedTotal(txnId){
   return ledgerReimbursementsFor(txnId).reduce((s,r)=>s+(parseFloat(r.amount)||0),0);
@@ -13035,10 +13133,8 @@ function ledgerSavingsMovement(fromDate, toDate){
   };
   let contributions=0, withdrawals=0, count=0;
   const transfers=ledgerOf('transfer');
-  const recorded=typeof acctRecordedTransfers==='function'?acctRecordedTransfers():[];
-  const linked=new Set(transfers.flatMap(r=>[r.id,r.accountMovementId].filter(Boolean)));
-  const ledgerIds=new Set(transfers.map(r=>r.id));
-  [...transfers,...recorded.filter(r=>!linked.has(r.id)&&!ledgerIds.has(r.ledgerId))].forEach(r=>{
+  const recorded=typeof acctRecordedTransfers==='function'?acctRecordedTransfers(undefined,transfers):[];
+  [...transfers,...recorded].forEach(r=>{
     if(!r||r.deletedAt||!/^\d{4}-\d{2}-\d{2}$/.test(r.date||''))return;
     const day=new Date(r.date+'T12:00:00Z'),amount=Number(r.amount);
     if(isNaN(day)||day.toISOString().slice(0,10)!==r.date||!(amount>0)||!Number.isSafeInteger(Math.round(amount*100)))return;
@@ -13061,7 +13157,7 @@ function txnsForWeek(mondayStr){
   const mon=localMidnight(mondayStr);
   const sun=new Date(mon.getFullYear(),mon.getMonth(),mon.getDate()+6);
   const sunStr=dateStr(sun);
-  return txnData.filter(t=>t&&t.date>=mondayStr&&t.date<=sunStr);
+  return txnData.filter(t=>t&&!t.deletedAt&&t.date>=mondayStr&&t.date<=sunStr);
 }
 function txnsForWeekCat(mondayStr,catId){
   return txnsForWeek(mondayStr).filter(t=>t.catId===catId)
@@ -13638,7 +13734,7 @@ function openTxnModal(opts){
   // unchecked rather than as an unknown.
   if(essential) essential.checked = !!(existing&&txnIsEssential(existing));
   document.getElementById('txn-date').value = existing?existing.date:(o.date||getLocalDate());
-  txnRenderAccounts(existing?existing.acctId:null);
+  txnRenderAccounts(existing?(existing.acctId||''):null);
   if(typeof acctTxnOpen==='function')acctTxnOpen(existing);
   document.getElementById('txn-err').textContent='';
   document.getElementById('txn-delete-btn').classList.toggle('hidden', !existing);
@@ -13674,7 +13770,12 @@ function closeTxnModal(){
 }
 function txnRenderCats(){
   const wrap=document.getElementById('txn-cat-list'); if(!wrap) return;
-  const cats=activeCats(loadVarCats());
+  const all=loadVarCats(),cats=activeCats(all);
+  const original=_txnEditId&&txnData.find(t=>t&&t.id===_txnEditId);
+  if(original?.catId&&!cats.some(c=>c.id===original.catId)){
+    const previous=all.find(c=>c.id===original.catId);
+    cats.push(previous||{id:original.catId,name:'Previous category',archived:true});
+  }
   if(!cats.length){ wrap.innerHTML='<div class="txn-empty">Add a variable spending category first.</div>'; return; }
   const recent=txnRecentCatIds();
   const ordered=[...cats].sort((a,b)=>{
@@ -13687,7 +13788,7 @@ function txnRenderCats(){
   if(!_txnCatId || !cats.some(c=>c.id===_txnCatId)) _txnCatId=ordered[0].id;
   wrap.innerHTML=ordered.map(c=>
     '<button type="button" class="txn-cat'+(c.id===_txnCatId?' on':'')+'" data-cat="'+_catEsc(c.id)+'" '+
-    'onclick="txnPickCat(this.dataset.cat)">'+_catEscHtml(catLabel(c))+'</button>').join('');
+    'onclick="txnPickCat(this.dataset.cat)">'+_catEscHtml(catLabel(c))+(catIsArchived(c)?' (archived)':'')+'</button>').join('');
 }
 function txnPickCat(id){ _txnCatId=id; txnRenderCats(); txnRenderMerchants(); }
 function txnRenderMerchants(){
@@ -13702,12 +13803,13 @@ function txnPickMerchant(m){ const el=document.getElementById('txn-merchant'); i
 function txnRenderAccounts(selectedId){
   const sel=document.getElementById('txn-account'); if(!sel) return;
   const list=(typeof accounts!=='undefined'&&Array.isArray(accounts))?accounts:[];
-  if(!list.length){ sel.innerHTML='<option value="">No accounts set up</option>'; sel.disabled=true; return; }
+  if(!list.length&&!selectedId){ sel.innerHTML='<option value="">No accounts set up</option>'; sel.disabled=true; return; }
   sel.disabled=false;
   // Default to the account used most recently, since it is nearly always the same card.
   const lastUsed=[...txnData].sort((a,b)=>(b.createdAt||0)-(a.createdAt||0)).find(t=>t&&t.acctId);
   const want=selectedId!==undefined&&selectedId!==null?selectedId:(lastUsed?lastUsed.acctId:'');
   sel.innerHTML='<option value="">Not recorded</option>'+
+    (selectedId&&!list.some(a=>a.id===selectedId)?'<option selected value="'+_catEsc(selectedId)+'">Previous account</option>':'')+
     list.filter(a=>!a.archivedAt||a.id===selectedId).map(a=>'<option value="'+_catEsc(a.id)+'"'+(a.id===want?' selected':'')+'>'+_catEscHtml(a.name||'Account')+'</option>').join('');
 }
 // The ONE place a transaction record is created. The modal below and the AI Inbox both go
@@ -13881,6 +13983,14 @@ function txnResolveConflict(mode){
 function txnCommitSave(f,mode){
   try{if(typeof acctTxnPrepare==='function')f=acctTxnPrepare(f);}
   catch(e){document.getElementById('txn-err').textContent=e.message;return;}
+  const existing=_txnEditId&&txnData.find(t=>t&&t.id===_txnEditId);
+  if(existing&&f.amount!==Number(existing.amount)){
+    const back=ledgerReimbursedTotal(existing.id);
+    if(back>0&&f.amount<back-.005){
+      document.getElementById('txn-err').textContent='This expense has '+fmtMoneyExact(back)+' in reimbursements. Correct the reimbursement before reducing the expense below that amount.';
+      return;
+    }
+  }
   const wk=txnWeekOf(f.date);
   const d=budgetData[wk];
   const field='var_'+f.catId;
@@ -13899,10 +14009,11 @@ function txnCommitSave(f,mode){
   let fromWk=null, fromCat=null;
   const wasEdit=!!_txnEditId;
   if(wasEdit){
-    const t=txnData.find(x=>x&&x.id===_txnEditId);
+    const t=existing;
     if(t){
       fromWk=txnWeekOf(t.date); fromCat=t.catId;
-      t.amount=f.amount; t.catId=f.catId; t.date=f.date; t.merchant=f.merchant; t.note=f.note; t.acctId=f.acctId;
+      t.amount=f.amount; t.catId=f.catId; t.date=f.date; t.merchant=f.merchant; t.note=f.note;
+      if(f.acctId!==(t.acctId||''))t.acctId=f.acctId;
       if(f.accountLink)t.accountLink={...f.accountLink};else delete t.accountLink;
       // Clearing the box removes the field rather than storing false, so an edited record is
       // shaped exactly like one that was never tagged.
@@ -13926,6 +14037,10 @@ function txnDeleteCurrent(){
   if(!_txnEditId) return;
   try{if(typeof acctTxnGuard==='function')acctTxnGuard();}
   catch(e){document.getElementById('txn-err').textContent=e.message;return;}
+  if(ledgerReimbursementsFor(_txnEditId).length){
+    document.getElementById('txn-err').textContent='This expense has linked reimbursements. Remove them before deleting the expense.';
+    return;
+  }
   const t=txnData.find(x=>x&&x.id===_txnEditId);
   const wk=t?txnWeekOf(t.date):null, catId=t?t.catId:null;
   txnData=txnData.filter(x=>x&&x.id!==_txnEditId);
@@ -14753,8 +14868,8 @@ function budOvRangeFacts(range){
 function budOvRangeEntries(range){
   const valid=(r,expense=false)=>r&&!r.deletedAt&&budDateValid(r.date)&&r.date>=range.start&&r.date<=range.end&&(expense?budOvExpenseAmountValid(r.amount):budOvAmountValid(r.amount));
   const events=ledgerData.filter(r=>r&&['income','savings','bill_payment','reimbursement','transfer'].includes(r.kind));
-  const transfers=events.filter(r=>r.kind==='transfer'),linked=new Set(transfers.flatMap(r=>[r.id,r.accountMovementId].filter(Boolean))),ledgerIds=new Set(transfers.map(r=>r.id));
-  const recorded=typeof acctRecordedTransfers==='function'?acctRecordedTransfers().filter(r=>!linked.has(r.id)&&!ledgerIds.has(r.ledgerId)):[];
+  const transfers=events.filter(r=>r.kind==='transfer');
+  const recorded=typeof acctRecordedTransfers==='function'?acctRecordedTransfers(undefined,transfers):[];
   return [...txnData.filter(r=>valid(r,true)&&(typeof txnIsCarryRecord!=='function'||!txnIsCarryRecord(r))).map(r=>({...r,kind:'purchase'})),...events.filter(r=>valid(r)),...recorded.filter(r=>valid(r))]
     .sort((a,b)=>b.date.localeCompare(a.date)||(Number(b.createdAt)||0)-(Number(a.createdAt)||0)||String(a.id||'').localeCompare(String(b.id||'')));
 }
@@ -16350,12 +16465,12 @@ function renderPrevWeeks(){
 
 let _monthSpendSelected='';
 function monthRecordedKeys(monthDate){
-  return getMondaysInMonth(monthDate).filter(k=>budgetData[k]).sort();
+  return getMondaysInMonth(monthDate).filter(k=>budgetData[k]||txnsForWeek(k).length).sort();
 }
 function monthVariableTotal(keys){
   return (keys||[]).reduce((sum,k)=>{
     const d=budgetData[k];
-    return sum+(d?statsWeekParts(d,k).variable:0);
+    return sum+statsWeekParts(d,k).variable;
   },0);
 }
 function monthSpendPct(val,total){
@@ -16389,7 +16504,7 @@ function monthSpendBreakdown(monthDate,keys,opts){
     byKey[mapKey].weeks.push({key,val,label:savedLabel||''});
   };
   (keys||[]).forEach(k=>{
-    const d=budgetData[k]; if(!d) return;
+    const d=budgetData[k];
     const parts=statsWeekParts(d,k);
     const variable=Number(parts.variable);
     if(!Number.isFinite(variable)||variable<0){
@@ -16541,11 +16656,12 @@ function renderMonth(){
   document.getElementById('month-next-btn').style.opacity=isCur?'0.3':'1';
   const keys=getMondaysInMonth(monthDate);
   let totalIncome=0,totalSaved=0,totalSpending=0,weekCount=0;
-  keys.forEach(k=>{
-    const d=budgetData[k]; if(!d) return; weekCount++;
+  const recordedKeys=keys.filter(k=>budgetData[k]||txnsForWeek(k).length);
+  recordedKeys.forEach(k=>{
+    const d=budgetData[k]; weekCount++;
     totalIncome+=weekIncome(d);
     totalSaved+=weekSavedAmt(d);
-    totalSpending+=weekSpending(d);
+    totalSpending+=d?weekSpending(d):weekVarTotal(null,k);
   });
   const totalOut=totalSaved+totalSpending;
   const leftover=totalIncome>0?totalIncome-totalOut:null;
@@ -16574,7 +16690,7 @@ function renderMonth(){
        val:weekCount>0?'$'+Math.round(totalIncome).toLocaleString():'—',
        sub:weekCount>0?'Across '+weekCount+' week'+(weekCount>1?'s':''):'Nothing recorded'},
       {icon:'receipt', label:'Expenses',
-       val:weekCount>0?'$'+Math.round(totalSpending).toLocaleString():'—',
+       val:weekCount>0?fmtMoneyExact(totalSpending):'-',
        sub:weekCount>0?'Committed + variable':'Nothing recorded'},
     ],{cols:4,colsSm:2});
   }
@@ -16595,7 +16711,7 @@ function renderMonth(){
   }
 
   const catEl=document.getElementById('month-categories');
-  if(catEl) renderMonthSpendBreakdown(catEl,monthDate,keys.filter(k=>budgetData[k]),weekCount,isCur);
+  if(catEl) renderMonthSpendBreakdown(catEl,monthDate,recordedKeys,weekCount,isCur);
 
   const wl=document.getElementById('month-weeks-list');
   if(monthWeekChart){ monthWeekChart.destroy(); monthWeekChart=null; }
@@ -16633,7 +16749,7 @@ function renderMonth(){
             {label:'Spent (variable)',data:keys.map((k,i)=>weekVarTotal(data[i],k)),backgroundColor:spend.variable,hoverBackgroundColor:spend.variableHover,borderRadius:3,stack:'out',order:1},
             // Committed is a lighter grey with an outline — so the two
             // halves of "out" separate by fill AND edge, not by hue alone.
-            {label:'Committed',data:data.map(weekFixed),backgroundColor:spend.fixed,hoverBackgroundColor:spend.fixedHover,borderColor:spend.fixedEdge,hoverBorderColor:spend.fixedHoverEdge,borderWidth:1,borderSkipped:false,borderRadius:3,stack:'out',order:2},
+            {label:'Committed',data:data.map(d=>d?weekFixed(d):0),backgroundColor:spend.fixed,hoverBackgroundColor:spend.fixedHover,borderColor:spend.fixedEdge,hoverBorderColor:spend.fixedHoverEdge,borderWidth:1,borderSkipped:false,borderRadius:3,stack:'out',order:2},
             {label:'Allocated',data:data.map(weekSavedAmt),backgroundColor:BUD_CHART_COLORS.saved,borderRadius:3,stack:'out',order:3},
           ]
         },
@@ -16821,13 +16937,17 @@ function budYearMonths(year){
       // later (the rising-categories comparison) without re-scanning all of budgetData.
       income:0, fixed:0, variable:0, saved:0, weeks:0, keys:[]});
   }
-  Object.keys(budgetData).forEach(k=>{
+  const weeks=new Set(Object.keys(budgetData));
+  for(const expense of txnData){
+    if(expense&&!expense.deletedAt&&budDateValid(expense.date)) weeks.add(txnWeekOf(expense.date));
+  }
+  weeks.forEach(k=>{
     if(k.substring(0,4)!==String(year)) return;
     const mi=parseInt(k.substring(5,7),10)-1;
     if(isNaN(mi)||mi<0||mi>lastMonth) return;
-    const d=budgetData[k]; if(!d) return;
+    const d=budgetData[k];
     const M=months[mi];
-    M.income+=weekIncome(d); M.fixed+=weekFixed(d);
+    M.income+=weekIncome(d); M.fixed+=d?weekFixed(d):0;
     M.variable+=weekVarTotal(d,k); M.saved+=weekSavedAmt(d); M.weeks++; M.keys.push(k);
   });
   return months;
@@ -16880,7 +17000,7 @@ function renderYear(){
       {icon:'wallet', label:'Money in · '+year,
        val:'$'+Math.round(totIncome).toLocaleString(), sub:monthsSub},
       {icon:'receipt', label:'Spent in '+year,
-       val:'$'+Math.round(totSpent).toLocaleString(),
+       val:fmtMoneyExact(totSpent),
        sub:withData.length?'Committed + variable · allocation excluded':'Nothing recorded yet'},
       {icon:'bank', label:saverState.to===getLocalDate()?'Savers balance':'Savers balance at year end',
        val:saverBalance===null?'—':fmtMoney(saverBalance), sub:saverMovement},
@@ -20531,27 +20651,23 @@ function addBSGoal(){
 // ── Home tab ──────────────────────────────────────────────────────
 // ── Habits ────────────────────────────────────────────────────────
 function loadHabits(){
-  return lsLoad('daily_habits',
-    ['Morning workout','Hit calorie goal','Log budget','8h sleep','Drink 2L water'],
-    d=>Array.isArray(d));
+  const state=habitStored();
+  return state?habitProjection(state).names:lsLoad('daily_habits',HABIT_DEFAULTS,d=>Array.isArray(d)&&d.every(n=>typeof n==='string'));
 }
-function loadHabitsLog(){ return lsLoad('daily_habits_log', {}); }
-function saveHabitsLog(){ lsSave('daily_habits_log', habitsLog, 'habitsLog'); }
-function toggleHabit(idx){
-  const today=getLocalDate();
-  if(!habitsLog[today]) habitsLog[today]=[];
-  const arr=habitsLog[today];
-  const pos=arr.indexOf(idx);
-  if(pos>=0) arr.splice(pos,1); else arr.push(idx);
-  saveHabitsLog();
-  refreshHabitsUI();
+function loadHabitsLog(){
+  const state=habitStored();
+  return state?habitProjection(state).log:lsLoad('daily_habits_log',{});
+}
+function toggleHabit(idx,control){
+  return habitSetChecked(idx,control?.dataset.habitDate||getLocalDate(),control?.dataset.habitId,
+    control?.matches('input[type="checkbox"]')?control.checked:undefined);
 }
 // Delegated: a tap survives the list re-rendering between press and release. An inline
 // onclick on a row that gets rebuilt mid-tap is swallowed → "nothing happens, tap again".
 document.addEventListener('click',function(e){
   const el=e.target.closest('[data-habit-toggle]'); if(!el) return;
   const i=parseInt(el.getAttribute('data-habit-toggle'),10);
-  if(!isNaN(i)) toggleHabit(i);
+  if(!isNaN(i)) toggleHabit(i,el);
 });
 function getWeekDates(){
   const monday=getMondayOf(0);
@@ -20563,13 +20679,12 @@ function getWeekDates(){
 function buildHabitsWeekGrid(){
   const today=getLocalDate();
   const dates=getWeekDates();
-  const n=habitsData.length||1;
   const labels=['M','T','W','T','F','S','S'];
   return dates.map((date,i)=>{
-    const done=(habitsLog[date]||[]).length;
+    const {done,count:n}=habitDaySummary(date);
     const isFuture=date>today;
     let bg='var(--border)',tc='var(--muted)';
-    if(!isFuture&&done>=n){bg='var(--success)';tc='#fff';}
+    if(!isFuture&&n>0&&done>=n){bg='var(--success)';tc='#fff';}
     else if(!isFuture&&done>0){bg='#f59e0b';tc='#fff';}
     const border=date===today?'border:2px solid var(--text);':'border:2px solid transparent;';
     return '<div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:3px">'
@@ -20616,35 +20731,36 @@ function calcHabitStreakIdx(idx){
 function buildHabitsWeekStats(){
   const today=getLocalDate();
   const dates=getWeekDates();
-  const n=habitsData.length;
   let perfect=0,total=0,days=0;
   dates.forEach(d=>{
     if(d>today) return;
     days++;
-    const done=(habitsLog[d]||[]).length;
-    total+=done;
-    if(done>=n) perfect++;
+    const {done,count}=habitDaySummary(d);
+    total+=done||0;
+    if(count>0&&done===count) perfect++;
   });
   const avg=days>0?(total/days).toFixed(1):'0';
   return '<span style="font-size:12px;font-weight:600;color:var(--success)">'+perfect+' perfect day'+(perfect!==1?'s':'')+'</span>'
-    +'<span style="font-size:12px;color:var(--muted);margin-left:8px">· avg '+avg+'/'+n+' per day</span>';
+    +'<span style="font-size:12px;color:var(--muted);margin-left:8px">· avg '+avg+' completions per day</span>';
 }
 function buildTodayHabitsList(){
   const today=getLocalDate();
   const done=habitsLog[today]||[];
+  habitDisplayedDay=today;
   return habitsData.map((h,i)=>{
     const checked=done.includes(i);
     const isLast=i===habitsData.length-1;
-    return '<div data-habit-toggle="'+i+'" style="display:flex;align-items:center;gap:12px;padding:11px 0;'+(isLast?'':'border-bottom:1px solid var(--border);')+'cursor:pointer;-webkit-tap-highlight-color:transparent">'
+    return '<div data-habit-toggle="'+i+'"'+habitControlAttrs(i)+' style="display:flex;align-items:center;gap:12px;padding:11px 0;'+(isLast?'':'border-bottom:1px solid var(--border);')+'cursor:pointer;-webkit-tap-highlight-color:transparent">'
       +'<div style="width:22px;height:22px;border-radius:6px;flex-shrink:0;display:flex;align-items:center;justify-content:center;'+(checked?'background:var(--accent);border:2px solid var(--accent);':'background:transparent;border:2px solid var(--border);')+'">'
       +(checked?'<svg viewBox="0 0 12 10" width="10" height="10" fill="none"><polyline points="1,5 4,8 11,1" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>':'')
       +'</div>'
-      +'<span style="font-size:14px;'+(checked?'color:var(--muted);text-decoration:line-through;':'color:var(--text);')+'">'+h+'</span>'
+      +'<span style="font-size:14px;'+(checked?'color:var(--muted);text-decoration:line-through;':'color:var(--text);')+'">'+escText(h)+'</span>'
       +'</div>';
   }).join('');
 }
 function refreshHabitsUI(){
-  if(S.view==='home'&&document.getElementById('home-content')?.classList.contains('category-home'))renderHome();
+  if(S.view==='home')categoryRefreshHabits();
+  if(document.getElementById('category-habit-dialog')?.open)categoryHabitDialog();
   const g=document.getElementById('habits-week-grid');
   if(g) g.innerHTML=buildHabitsWeekGrid();
   const s=document.getElementById('habits-week-stats');
@@ -20980,10 +21096,10 @@ function openHabitsEditModal(){ if(typeof openSettingsSection==='function') open
 function renderHabitsEditModal(){
   const sheet=document.getElementById('habits-edit-sheet'); if(!sheet) return;
   const rows=habitsData.map((h,i)=>
-    '<div class="habit-edit-row" data-idx="'+i+'">'
+    '<div class="habit-edit-row" data-idx="'+i+'"'+habitControlAttrs(i)+'>'
     +'<span class="habit-drag-handle" aria-label="Drag to reorder" title="Drag to reorder">⠿</span>'
     +'<span style="flex:1;font-size:14px;color:var(--text)">'+h.replace(/</g,'&lt;')+'</span>'
-    +'<button onclick="deleteHabitItem('+i+')" style="background:none;border:none;color:var(--danger);font-size:16px;cursor:pointer;padding:0 4px;flex-shrink:0">✕</button>'
+    +'<button onclick="deleteHabitItem('+i+',this)" style="background:none;border:none;color:var(--danger);font-size:16px;cursor:pointer;padding:0 4px;flex-shrink:0">✕</button>'
     +'</div>'
   ).join('') || '<div class="stg-help" style="margin:0 0 4px">No habits yet — add your first below.</div>';
   sheet.innerHTML=
@@ -20994,51 +21110,21 @@ function renderHabitsEditModal(){
     +'<button class="stg-btn primary" style="flex:0 0 auto" onclick="addHabitItem()">Add</button>'
     +'</div>';
 }
-// habitsRef is scoped to the auth callback, so it's not visible here — write to the cloud
-// ref by uid directly. (Referencing habitsRef from these global fns threw a ReferenceError,
-// which aborted them before the re-render — habits only appeared after close+reopen.)
-function pushHabits(){
-  try{ if(firebaseReady&&auth&&auth.currentUser&&db) db.ref('users/'+auth.currentUser.uid+'/habits').set(habitsData); }catch(e){}
-}
 function addHabitItem(){
-  const inp=document.getElementById('habit-new-input'); if(!inp) return;
-  const val=inp.value.trim(); if(!val) return;
-  habitsData.push(val);
-  localStorage.setItem('daily_habits',JSON.stringify(habitsData));
-  pushHabits();
-  inp.value='';
-  renderHabitsEditModal();
-  refreshTodayHabits();
+  const input=document.getElementById('habit-new-input'),name=input?.value.trim();
+  if(!name)return;
+  if(habitUpdateList([...habitsData,name]))renderHabitsEditModal();
 }
-function deleteHabitItem(i){
-  habitsData.splice(i,1);
-  // Keep completion history aligned: drop this index, shift higher indices down.
-  Object.keys(habitsLog).forEach(date=>{
-    habitsLog[date]=(habitsLog[date]||[]).filter(x=>x!==i).map(x=>x>i?x-1:x);
-  });
-  localStorage.setItem('daily_habits',JSON.stringify(habitsData));
-  saveHabitsLog();
-  pushHabits();
-  renderHabitsEditModal();
-  refreshTodayHabits();
+function deleteHabitItem(i,button){
+  const selected=button?.closest('.habit-edit-row')?.dataset.habitId;
+  if(habitEditList(ids=>ids.filter((id,index)=>selected?id!==selected:index!==i)))renderHabitsEditModal();
 }
-// Apply the dragged habit order, remapping habitsLog indices so each habit's completion
-// history follows it to the new position.
 function applyHabitOrderFromDOM(){
-  const rows=[...document.querySelectorAll('#habits-edit-sheet .habit-edit-row')];
-  if(rows.length<2) return;
-  const newOrder=rows.map(r=>parseInt(r.dataset.idx,10)); // old indices in their new order
-  if(newOrder.some(isNaN)) return;
-  const inv={}; newOrder.forEach((oldIdx,newPos)=>{ inv[oldIdx]=newPos; });
-  habitsData=newOrder.map(oldIdx=>habitsData[oldIdx]);
-  Object.keys(habitsLog).forEach(date=>{
-    habitsLog[date]=(habitsLog[date]||[]).map(i=>inv[i]).filter(x=>x!==undefined).sort((a,b)=>a-b);
-  });
-  localStorage.setItem('daily_habits',JSON.stringify(habitsData));
-  saveHabitsLog();
-  pushHabits();
+  const rows=Array.from(document.querySelectorAll('#habits-edit-sheet .habit-edit-row'));
+  const order=rows.map(row=>row.dataset.habitId);
+  habitEditList(ids=>order.length===ids.length&&new Set(order).size===order.length&&
+    order.every(id=>ids.includes(id))?order:null);
   renderHabitsEditModal();
-  refreshTodayHabits();
 }
 // Pointer-based drag-to-reorder for the habits edit sheet (mouse + touch). Uses a floating
 // clone that follows the pointer so it's obvious what you're holding and where it'll drop.
@@ -21085,16 +21171,6 @@ function applyHabitOrderFromDOM(){
     document.addEventListener('pointercancel',onUp);
   });
 })();
-function refreshTodayHabits(){
-  const list=document.getElementById('habits-today-list');
-  if(list) list.innerHTML=buildTodayHabitsList();
-  const today=getLocalDate();
-  const doneCount=(habitsLog[today]||[]).length;
-  const n=habitsData.length;
-  const counter=document.getElementById('habits-today-count');
-  if(counter){ counter.textContent=doneCount+'/'+n; counter.classList.toggle('is-done',doneCount===n&&n>0); counter.style.removeProperty('opacity'); }
-}
-
 // Time-of-day greeting + saved profile name (source of truth: profileData.name).
 
 // ── Home weather card ──────────────────────────────────────────────
@@ -24866,16 +24942,14 @@ function renderAccountsPage(){
   // the Budget tab's Income, Fixed and Variable cards.
   const headEl=document.getElementById('accounts-list-head');
   if(headEl){
-    headEl.innerHTML=accounts.length
-      ? '<div class="acct-list-toolbar"><div class="sec-label acct-list-heading">Your accounts</div>'+
-        '<div class="acct-list-actions">'+
+    headEl.innerHTML='<div class="acct-list-toolbar"><div class="sec-label acct-list-heading">Your accounts</div>'+
+        (accounts.length?'<div class="acct-list-actions">'+
           '<button type="button" class="stg-btn" onclick="acctTransferOpen()">'+cardIcon('repeat')+'Record transfer</button>'+
-          (typeof acctFinCheckinOpen==='function'?'<button type="button" class="stg-btn" onclick="acctFinCheckinOpen()">'+cardIcon('check')+'Check balances</button>':'')+'</div>'+
+          (typeof acctFinCheckinOpen==='function'?'<button type="button" class="stg-btn" onclick="acctFinCheckinOpen()">'+cardIcon('check')+'Check balances</button>':'')+'</div>':'')+
         '<div class="acct-list-tools">'+
-          (typeof acctFinCheckinOpen==='function'?'<button type="button" class="stg-btn quiet" aria-label="Export Finance" onclick="acctFinExport()">Export</button>':'')+
-          '<button type="button" class="stg-btn quiet acct-toolbar-edit'+(_acctEditMode?' active':'')+'" onclick="acctToggleEdit()">'+
-            (_acctEditMode?'Done':'Edit')+'</button></div></div>'
-      : '';
+          (typeof acctFinExport==='function'?'<button type="button" class="stg-btn quiet" aria-label="Export Finance" onclick="acctFinExport()">Export</button>':'')+
+          (accounts.length?'<button type="button" class="stg-btn quiet acct-toolbar-edit'+(_acctEditMode?' active':'')+'" onclick="acctToggleEdit()">'+
+            (_acctEditMode?'Done':'Edit')+'</button>':'')+'</div></div>';
   }
   const listEl=document.getElementById('accounts-list');
   if(listEl){
@@ -26035,9 +26109,7 @@ function finishOnboarding(){
   // existing store when onboarding opens, so writing it back for a user who never saw the
   // screen is a pointless synced write of data they did not choose.
   if(obStepShown('habits') && Array.isArray(obData.habits) && obData.habits.length){
-    habitsData = obData.habits.slice();
-    localStorage.setItem('daily_habits', JSON.stringify(habitsData));
-    pushHabits();
+    habitUpdateList(obData.habits.slice());
   }
 
   obDetachAuthWatch();
@@ -30021,17 +30093,18 @@ try {
 // Always register the (network-first) service worker so fresh code reaches the
 // device even if boot above threw — this is what replaces stale cached code.
 if('serviceWorker' in navigator){
-  // When a new SW (skipWaiting + clients.claim) takes control, the page is still
-  // running the OLD cached JS/CSS until it reloads. Reload once automatically so
-  // updates apply on the very next launch instead of needing a manual second relaunch.
-  // Guarded against loops: only fires after an existing controller is replaced.
-  let _swRefreshing=false;
+  // An untouched Home launch can adopt the new shell immediately. Once the user
+  // has interacted, an editor on this or another view may own an unsaved draft.
+  // Let the next ordinary navigation apply the update without interrupting it.
   if(navigator.serviceWorker.controller){
     navigator.serviceWorker.addEventListener('controllerchange', function(){
-      if(_swRefreshing) return;
-      _swRefreshing=true;
-      location.reload();
-    });
+      if(navigator.userActivation?.hasBeenActive===false&&S.view==='home'&&
+         typeof dailyUpdatePopupBlocked==='function'&&!dailyUpdatePopupBlocked()){
+        location.reload();
+      }else{
+        showToast('Update ready. Reopen Daily when finished.',5000);
+      }
+    },{once:true});
   }
   // Relative, not hardcoded to a repo name — an absolute /workout-tracker/ path here
   // broke outright when the repo was renamed to daily-app (404, registration failed
@@ -30260,10 +30333,9 @@ function jrnOpenDaySource(kind,ds){
     return;
   }
   if(kind==='habits'){
-    const log=(typeof habitsLog==='object'&&habitsLog)?habitsLog:loadHabitsLog();
-    const done=Array.isArray(log[ds])?log[ds]:[];
-    const rows=done.map(i=>'<div class="stats-source-row"><div class="stats-source-top"><span>'+escText(String(habitsData[i]||('Habit '+(i+1))))+'</span><span>Completed</span></div></div>').join('');
-    openStatsEvidence('Habit log · '+fmtDate(ds),'<div class="stats-data-note">This date has a saved habit-log record. Only completed habit indices are stored; unticked habits are not interpreted as failures.</div><div class="stats-source-list">'+(rows||'<div class="stats-source-row">No completions are present in the saved record.</div>')+'</div>'+statsSourceActions(['<button onclick="closeStatsEvidence();setView(\'home\')">Open Habits on Home →</button>']));
+    const names=habitCompletionNames(ds);
+    const rows=names.map(name=>'<div class="stats-source-row"><div class="stats-source-top"><span>'+escText(name)+'</span><span>Completed</span></div></div>').join('');
+    openStatsEvidence('Habit log · '+fmtDate(ds),'<div class="stats-data-note">This date has a saved habit-log record. The rows show completed habits for the selected day.</div><div class="stats-source-list">'+(rows||'<div class="stats-source-row">No completions are present in the saved record.</div>')+'</div>'+statsSourceActions(['<button onclick="closeStatsEvidence();setView(\'home\')">Open Habits on Home →</button>']));
     return;
   }
   if(kind==='calories'){
@@ -30828,10 +30900,10 @@ function jrnEdSaved(patch){
 // Loading the editor's FIELDS is separated from PRESENTING it, because the desktop pane has to
 // be filled from inside renderJournal() (which is what draws the pane) and cannot re-enter it.
 // Returns false if the id no longer resolves.
-function jrnLoadEditor(id, kind){
+function jrnLoadEditor(id, kind, date){
   const rec = id ? loadNotes().find(r=>r.id===id&&!r.deletedAt) : null;
   if(id && !rec) return false;
-  jrnEdTagsOpen=false;
+  jrnEdTagsOpen=false; jrnEdRetry=false;
   if(rec){ jrnEdId=rec.id; jrnEdPending=null; }
   else {
     // Not persisted until it has content — this is what stops "open and back out" leaving a
@@ -30839,7 +30911,8 @@ function jrnLoadEditor(id, kind){
     // makes the desktop "always open today" default safe: merely LOOKING at Journal builds
     // this object in memory and writes nothing.
     const fresh=jrnNewRecord(kind==='note'?'note':'entry');
-    if(fresh.kind==='entry') fresh.dateAbout=getLocalDate();
+    if(fresh.kind==='entry') fresh.dateAbout=date||getLocalDate();
+    else if(date){ fresh.dateType='reminder'; fresh.dueDate=date; }
     jrnEdId=fresh.id; jrnEdPending=fresh;
   }
   const r=jrnEdRec();
@@ -30848,16 +30921,14 @@ function jrnLoadEditor(id, kind){
   const isEntry=r.kind==='entry';
   // The kind word ("Entry") told you nothing you could not see; the DATE is what a reader of
   // an open entry actually needs, and it is the heading in the desktop pane's own layout.
-  document.getElementById('jrn-ed-kind').textContent =
-    isEntry ? jrnLongDay(r.dateAbout||getLocalDate()) : 'Note';
   // "How was today?" is the prompt, so it belongs on the writing surface rather than on a
   // small card in the list column.
   t.placeholder='Add a title';
   const prompt=document.getElementById('jrn-body-label');
   if(prompt) prompt.textContent=isEntry?'How was today?':'Details';
   b.placeholder=isEntry?'Write about your day…':'Details';
-  t.value=String(r.title||'');
-  b.value=String(r.body||'');
+  t.defaultValue=t.value=String(r.title||'');
+  b.defaultValue=b.value=String(r.body||'');
   const del=document.getElementById('jrn-ed-del');
   if(del) del.style.display = rec ? '' : 'none';
   jrnEdRenderFoot();
@@ -30865,10 +30936,10 @@ function jrnLoadEditor(id, kind){
   jrnEdStatus(rec?'Saved':'Not saved yet');
   return true;
 }
-function jrnOpenEditor(id, kind){
-  jrnEdFlush();
+function jrnOpenEditor(id, kind, date){
+  if(jrnEdFlush()===false)return;
   const existed = !!(id && loadNotes().find(r=>r.id===id&&!r.deletedAt));
-  if(!jrnLoadEditor(id, kind)) return;
+  if(!jrnLoadEditor(id, kind, date)) return;
   if(typeof jrnPlannerEditorOpen==='function')jrnPlannerEditorOpen();
   const ed=document.getElementById('jrn-editor');
   if(ed){ed._jrnOpenToken=(ed._jrnOpenToken||0)+1;ed.style.transform='';}
@@ -30912,6 +30983,7 @@ function jrnEdRenderFoot(){
   const foot=document.getElementById('jrn-ed-foot'); if(!foot) return;
   const r=jrnEdRec(); if(!r){ foot.innerHTML=''; return; }
   const today=getLocalDate();
+  document.getElementById('jrn-ed-kind').textContent=r.kind==='entry'?jrnLongDay(r.dateAbout||today):'Note';
   let h='';
   if(r.kind==='entry'){
     const about=r.dateAbout||today;
@@ -30981,39 +31053,54 @@ function jrnEdPatch(patch){
       || String(jrnEdPending.title||'').trim()
       || String(jrnEdPending.body||'').trim();
     if(meaningful && hasSubstance){
-      jrnPut(jrnEdPending);
-      jrnEdPending=null;
-      const del=document.getElementById('jrn-ed-del'); if(del) del.style.display='';
-      jrnEdSaved(patch);
+      jrnEdStoreDraft(jrnEdPending);
     }
   }
   jrnEdRenderFoot();
   jrnRefreshLists();
+}
+function jrnEdStoreDraft(record){
+  const saved=jrnPut(record);
+  jrnEdRetry=!saved;
+  if(!saved){
+    if(jrnEdPending)jrnEdPending=record;
+    jrnEdStatus('Couldn’t save on this device');
+    return false;
+  }
+  jrnEdPending=null;
+  const del=document.getElementById('jrn-ed-del'); if(del)del.style.display='';
+  jrnEdStatus('Saved');
+  return true;
 }
 function jrnEdWrite(){
   clearTimeout(jrnEdTimer); jrnEdTimer=null;
   if(!jrnEdId) return;
   const t=document.getElementById('jrn-ed-title'), b=document.getElementById('jrn-ed-body');
   if(!t||!b) return;
-  const title=t.value.trim(), body=b.value;
   const stored=loadNotes().find(r=>r.id===jrnEdId);
-  if(stored){
-    if(stored.title===title && stored.body===body) return;   // no-op: don't churn the cloud
-    jrnPut(Object.assign({}, stored, {title, body}));
-  } else {
-    if(!title && !body.trim()) return;
-    jrnPut(Object.assign({}, jrnEdPending||{id:jrnEdId}, {title, body}));
-    jrnEdPending=null;
-    const del=document.getElementById('jrn-ed-del'); if(del) del.style.display='';
+  const patch={};
+  if(t.value.trim()!==t.defaultValue.trim())patch.title=t.value.trim();
+  if(b.value!==b.defaultValue)patch.body=b.value;
+  if(!Object.keys(patch).length&&!jrnEdRetry)return;
+  const record=stored?{...stored,...patch}:{...jrnEdPending,title:t.value.trim(),body:b.value};
+  if(!record.id||(!stored&&!record.title.trim()&&!record.body.trim()&&!record.mood&&!record.pinned&&
+    !record.tags.some(tag=>tag!=='work'&&tag!=='personal'))){
+    jrnEdRetry=false;
+    return;
   }
-  jrnEdSaved({title,body});
+  if(!jrnEdStoreDraft(record))return false;
+  // Reflect a concurrent edit to the untouched field without resetting the caret
+  // or the undo history of the field the user is currently typing in.
+  if(!('title' in patch)&&t.value!==record.title)t.value=record.title;
+  if(!('body' in patch)&&b.value!==record.body)b.value=record.body;
+  t.defaultValue=t.value; b.defaultValue=b.value;
   jrnRefreshLists();
 }
 function jrnEdQueue(){ clearTimeout(jrnEdTimer); jrnEdTimer=setTimeout(jrnEdWrite, 600); }
 // iOS suspends a backgrounded PWA without warning, so a debounce is not a promise.
-function jrnEdFlush(){ if(jrnEdTimer) jrnEdWrite(); }
+function jrnEdFlush(){ if(jrnEdTimer||jrnEdRetry)return jrnEdWrite(); }
 function jrnCloseEditor(){
-  jrnEdFlush();
+  if(jrnEdFlush()===false)return;
   const ed=document.getElementById('jrn-editor');
   if(ed){ ed.classList.remove('open','inline'); ed.style.top=''; ed.style.height=''; ed.style.bottom=''; }
   jrnDetachEditor();
@@ -31360,7 +31447,14 @@ function logBackToOverview(){
 }
 function logContinueSavedWorkout(){
   const b=logTodayBrief();
-  if(b.state==='saved' && logCanContinueSaved(b.session)) logOpenSession();
+  if(b.state!=='saved' || !logCanContinueSaved(b.session)) return;
+  if(!S.workoutBase){
+    logRememberSavedWorkout(b.session);
+    S.sessionNote=b.session.note||'';
+    const field=document.getElementById('session-note');
+    if(field) field.value=S.sessionNote;
+  }
+  logOpenSession();
 }
 
 // ── The canonical training state ────────────────────────────────
@@ -31385,6 +31479,7 @@ function logContinueSavedWorkout(){
 // which is the distinction the old `done>0` test could not make.
 function logDraftIsMeaningful(){
   if(typeof S==='undefined'||!S) return false;
+  if(S.workoutBase && !logDraftTouchedSinceSave()) return false;
   if(S.sessionStart) return true;
   if(S.checked&&S.checked.size>0) return true;
   if(Array.isArray(S.sessionAdds)&&S.sessionAdds.length) return true;
@@ -31395,14 +31490,16 @@ function logDraftIsMeaningful(){
     String(s.weight==null?'':s.weight).trim()!=='' ||
     String(s.reps==null?'':s.reps).trim()!=='' )));
 }
-// Has the loaded draft MOVED since the last save? saveSession() clears the note, timer,
-// session-only adds and wt_setdata. A new note need not recreate that key; set edits do.
+// Has the loaded draft changed since its last save? Older draft envelopes have
+// no saved-session identity, so their existing same-day marker remains readable.
 // It has to be asked, because saveSession() deliberately leaves the entered sets on screen in
 // S.setData so a partial workout can be carried on — which meant the sets that PRODUCED
 // today's record still read as a meaningful draft, and the overview said "In progress" the
 // instant you pressed Save. Those sets are not unsaved; they are what was saved.
 // A read, never a write: the reader stays pure.
 function logDraftTouchedSinceSave(){
+  if(S.workoutBase) return !!(S.workoutEdited || S.sessionStart ||
+    String(S.sessionNote||'').trim()!==(S.workoutBase.note||''));
   if(String(S.sessionNote||'').trim() || S.sessionStart ||
      (Array.isArray(S.sessionAdds)&&S.sessionAdds.length)) return true;
   try{
@@ -31417,19 +31514,24 @@ function logDraftTouchedSinceSave(){
 function logCanContinueSaved(s){
   if(!s || s.date!==getLocalDate() || s.completed!==false ||
      typeof S==='undefined' || !S || s.dayNum!==S.dayIdx+1) return false;
+  if(S.workoutBase && String(S.workoutBase.id)!==String(s.id)) return false;
   try{
     const t=type(S.dayIdx), data=S.setData||{};
     if(t.name!==s.sessionType || !t.exercises.length ||
        !Array.isArray(s.exercises) || !s.exercises.length) return false;
     // renderLog seeds missing rows. Only offer a logger it can open without doing that;
     // orphan rows (e.g. session-only additions cleared on save) must not be reconstructed.
-    if(Object.keys(data).length!==t.exercises.length ||
-       t.exercises.some(ex=>!Array.isArray(data[ex.name]) || !data[ex.name].length)) return false;
+    if(t.exercises.some(ex=>!Array.isArray(data[ex.name]) || !data[ex.name].length)) return false;
+    // A restored split may arrive after blank placeholder rows were seeded.
+    // Only orphan rows with actual draft input block continuation.
+    const displayed=new Set(t.exercises.map(ex=>ex.name));
+    if(Object.entries(data).some(([name,rows])=>!displayed.has(name) &&
+      (!Array.isArray(rows) || rows.some(row=>row && (row.done || row.weight || row.reps))))) return false;
     const names=t.exercises.map(ex=>dn(ex.name));
     if(new Set(names).size!==names.length) return false;
     const sets=rows=>rows.map(row=>({weight:parseFloat(row.weight)||0,
       reps:parseInt(row.reps)||0, type:row.type==='warmup'?'warmup':'working'}))
-      .filter(row=>row.weight!==0 || row.reps>0);
+      .filter(row=>row.reps>0);
     const retained=t.exercises.map((ex,i)=>({name:names[i],sets:sets(data[ex.name])}))
       .filter(ex=>ex.sets.length);
     const saved=s.exercises.map(ex=>({name:ex.name,sets:sets(ex.sets)}));
@@ -31461,7 +31563,7 @@ function logLastOfType(name, excludeId){
 // Working sets recorded in one saved session — a fact from the record, not a recomputation.
 function logSessionSetCount(s){
   return ((s&&s.exercises)||[]).reduce((n,ex)=>
-    n+((ex.sets||[]).filter(set=>set&&set.type!=='warmup').length),0);
+    n+(ex.sets||[]).filter(statsIsWorkingSet).length,0);
 }
 function logTodayBrief(){
   const dayOf=i=>{ try{ return type(i); }catch(e){ return null; } };
@@ -31523,7 +31625,7 @@ function logTodayBrief(){
 // for "open the session the overview just described". Here the day is initialised ONLY when
 // there is nothing meaningful to lose, so a draft can never be erased by pressing Continue.
 function logOpenPlannedDay(idx){
-  if(typeof idx==='number' && idx>=0 && S.dayIdx!==idx && !logDraftIsMeaningful()){
+  if(typeof idx==='number' && idx>=0 && (S.dayIdx!==idx || (S.workoutBase && S.workoutBase.date!==getLocalDate())) && !logDraftIsMeaningful()){
     logEditMode=false; activeExIdx=-1; exCollapsed.clear();
     initDay(idx);
     saveSetData();                 // so a reload restores the day that was actually opened
@@ -31898,10 +32000,10 @@ function logSplitMenu(id){
       ...(planIsProgram(p)?[['Update saved copy','plansUpdateFromCurrent']]:[]),['Delete','plansDelete']]
       .map(([label,fn])=>'<button type="button" class="lg-btn'+(label==='Delete'?' danger':'')+'" onclick="'+logSplitAction(fn,id)+'">'+label+'</button>').join(''));
 }
-function logConfirmSplitChange(callback){
+function logConfirmSplitChange(callback, destination='splits'){
   if(!logDraftIsMeaningful() || (logSavedToday().latest&&!logDraftTouchedSinceSave())){ callback(); return; }
   logSplitSheetOpen('Keep your current workout?',
-    '<p class="lg-help">You have an unsaved workout. Switching splits will discard its sets, checks, note and timers. Saved workouts stay in history.</p>'+
+    '<p class="lg-help">You have an unsaved workout. Switching '+destination+' will discard its sets, checks, note and timers. Saved workouts stay in history.</p>'+
     '<button type="button" class="lg-btn primary" onclick="logCancelSplitSwitch()">Keep current workout</button>'+
     '<button type="button" class="lg-btn danger" onclick="logDiscardAndSwitch()">Discard workout and switch</button>');
   logSplitPendingSwitch=callback;
@@ -31939,7 +32041,10 @@ function planSnapshotSplit(){
 function planCfgFingerprint(cfg){
   if(!cfg||!Array.isArray(cfg.types)) return '';
   return JSON.stringify({
-    types:cfg.types.map(t=>({name:t.name||'',exercises:(t.exercises||[]).map(e=>e.name||'')})),
+    types:cfg.types.map(t=>({name:t.name||'',exercises:(t.exercises||[]).map(e=>[
+      e.name||'',parseInt(e.sets)||1,String(e.reps??''),e.unit||'',String(e.weight??''),
+      String(e.rest??''),e.note||'',e.detail||'',e.priority||'',!!e.allowNegative
+    ])})),
     schedule:cfg.schedule||[]
   });
 }

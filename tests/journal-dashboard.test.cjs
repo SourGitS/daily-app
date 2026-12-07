@@ -145,7 +145,7 @@ test('building the landing writes nothing and touches no store', () => {
 test('the store, its schema and its sync path are unchanged', () => {
   assert.match(source, /const JRN_SCHEMA = 2;/);
   assert.match(extract('jrnSaveLocal'), /lsSaveTS\('wt_notes', arr, 'wt_notes_ts', null\)/);
-  assert.match(extract('jrnMerge'), /updatedAt/, 'newer-updatedAt merge survives');
+  assert.match(extract('jrnMergeRecord'), /updatedAt/, 'older records still merge by their record timestamp');
   assert.match(extract('jrnDelete'), /deletedAt/, 'deletion is still a tombstone');
   assert.match(extract('jrnRestore'), /deletedAt/);
   assert.ok(!/daily_journal|wt_journal/.test(source), 'no second Journal store');

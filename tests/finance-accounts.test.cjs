@@ -34,6 +34,76 @@ test('late posted payment meets remaining minimum but retains missed due-date ev
 test('weekly reconciliation supports zero and credit, preserves sources and older history',()=>{const f=fixture(),before=[...f.store],next=f.c.acctFinReconcileBuild(seed(),[{id:'cash',balance:'0',note:'Bank check'},{id:'card',balance:'-100'}]);assert.equal(next[0].current,0);assert.equal(next[2].current,-100);assert.equal(next[1].current,200);assert.deepEqual(copy(next[0].history[0]),seed()[0].history[0]);assert.equal(next[0].reconciliations[0].difference,-1000);assert.equal(f.guarded(()=>next),true);for(const [k,v] of before)if(k!=='daily_accounts')assert.equal(f.store.get(k),v);for(const input of [[],[{id:'cash',balance:''}],[{id:'cash',balance:'1.001'}],[{id:'cash',balance:'1'},{id:'cash',balance:'2'}]])assert.throws(()=>f.c.acctFinReconcileBuild(seed(),input));});
 test('partial budget transfers stop at the saved allocation across repeated finishes',()=>{const f=fixture(),input={from:'cash',to:'save',amount:'30',posted:true,key:'budget:week',limit:75,token:'a'},first=f.c.acctTransferBuild(seed(),input),second=f.c.acctTransferBuild(first,{...input,amount:'45',token:'b'});assert.equal(f.c.acctFinBudgetMoved(second,input.key),75);assert.equal(second[1].current,275);assert.throws(()=>f.c.acctTransferBuild(second,{...input,amount:'1',token:'c'}),/exceeds/);assert.throws(()=>f.c.acctTransferBuild(first,input),/already/);});
 test('manual savings preference suppresses finish offer; mixed users receive remaining allocation',()=>{const f=fixture(),list=seed();list[1].savingsPlan={mode:'manual'};f.c.saveAccounts(list);let offer;f.c.acctTransferOpen=p=>offer=p;f.c.acctFinSavingsOffer({key:'week',amount:75});assert.equal(offer,undefined);list[1].savingsPlan.mode='review';f.c.saveAccounts(list);f.c.acctFinSavingsOffer({key:'week',amount:75});assert.equal(offer.amount,75);assert.equal(offer.limit,75);assert.deepEqual(copy(offer.allowedTargets),['save']);});
+test('period export carries actual readings forward and never borrows a later balance',()=>{
+  const f=fixture(),accounts=[
+    {id:'cash',type:'asset',current:9999,history:[
+      {date:'2026-10-03',balance:91},{date:'2026-09-16',balance:'0.00'},
+      {date:'2026-10-01',balance:22},{date:'2026-10-31',balance:'  '},
+      {date:'2026-10-29',kind:'available',balance:18},{date:'2026-11-01',balance:9999}
+    ]},
+    {id:'card',type:'debt',archivedAt:500,history:[{date:'2026-10-01',balance:-4,kind:'opening'}]},
+    {id:'later',current:800,history:[{date:'2026-11-02',balance:800}]}
+  ];
+  const original=copy(accounts);
+  const r=copy(f.c.acctFinPeriodExport('2026-10-01','2026-10-31',accounts,[],[]));
+  assert.deepEqual(r.accounts[0].opening,{amount:0,recordedOn:'2026-09-16'});
+  assert.deepEqual(r.accounts[0].closing,{amount:91,recordedOn:'2026-10-03'});
+  assert.deepEqual(r.accounts[1].opening,{amount:-4,recordedOn:'2026-10-01',kind:'opening'});
+  assert.deepEqual(r.accounts[1].closing,r.accounts[1].opening);
+  assert.equal(r.accounts[1].archivedAt,500);
+  assert.deepEqual(r.accounts[2].opening,{amount:null,recordedOn:null});
+  assert.deepEqual(r.accounts[2].closing,{amount:null,recordedOn:null});
+  assert.deepEqual(accounts,original);assert.equal(f.writes,0);
+});
+
+test('same-day report distinguishes explicit openings from later observations and never swaps reversed dates',()=>{
+  const {c}=fixture(),from='2026-10-01';
+  const account={history:[{date:from,balance:80,kind:'closing'},{date:from,balance:100,kind:'opening'}]};
+  const report=(start,end)=>c.acctFinPeriodExport(start,end,[account],[],[]);
+  const same=report(from,from).accounts[0];
+  assert.equal(same.opening.amount,100);assert.equal(same.closing.amount,80);
+  const next=report('2026-10-02','2026-10-05').accounts[0];
+  assert.equal(next.opening.amount,80);assert.equal(next.closing.amount,80);
+  for(const [a,b] of [['','2026-10-31'],['2026-02-30','2026-03-02'],['2026-11-01','2026-10-31']])assert.throws(()=>report(a,b),/date/);
+});
+
+test('export includes dated purchases and ledger once, with separate gross totals and scoped row details',()=>{
+  const {c}=fixture(),from='2026-10-01',to='2026-10-31';
+  const expenses=[
+    {id:'later',date:'2026-11-01',amount:100},
+    {id:'last',date:to,amount:'0.20',merchant:'Fruit',corrections:[{date:'2026-11-03',note:'outside the report'}]},
+    {id:'deleted',date:to,amount:20,deletedAt:100},
+    {id:'first',date:from,amount:.1,acctId:'card'},
+    {id:'before',date:'2026-09-30',amount:1000}
+  ];
+  const ledger=['bill_payment','transfer','reimbursement','income','savings','balance_note'].map((kind,i)=>({date:to,id:String(i),kind,amount:5}));
+  ledger.push({id:'outside',date:'2026-09-30',kind:'bill_payment',amount:1000});
+  const r=copy(c.acctFinPeriodExport(from,to,[],expenses,ledger,{spent:1.25}));
+  assert.deepEqual(r.transactions.map(x=>x.id),['first','last']);assert.equal(r.ledger.length,6);
+  assert.equal(r.transactions[0].acctId,'card');assert.equal(r.transactions[1].merchant,'Fruit');
+  assert.ok(!JSON.stringify(r).includes('outside the report'));
+  assert.equal(r.spending.purchases,.3);assert.equal(r.spending.billsPaid,5);
+  assert.equal(r.spending.undatedPurchases,1.25);assert.equal(r.spending.total,6.55);assert.equal(r.spending.incomplete,false);
+  const invalid=copy(c.acctFinPeriodExport(from,to,[],[...expenses,{id:'bad',date:from,amount:''}],ledger));
+  assert.equal(invalid.transactions.find(x=>x.id==='bad').amount,null);
+  assert.equal(invalid.spending.total,null);assert.equal(invalid.spending.incomplete,true);
+});
+
+test('period export excludes partial carry weeks and distinguishes incomplete spending from partial legacy income',()=>{
+  const {c}=fixture(),from='2026-10-08',to='2026-10-20',range={start:from,end:to};
+  vm.runInContext("const TXN_CARRY_SOURCE='manual-weekly-total',TXN_CARRY_MERCHANT='Earlier spending',TXN_CARRY_NOTE='Converted from the previous weekly total.';"+extract('txnIsCarryRecord'),c);
+  const carry=(week,amount)=>({id:week,date:week,amount,carryWeek:week,carrySource:'manual-weekly-total'});
+  const whole=c.acctFinPeriodExport(from,to,[],[carry('2026-10-12',12.5)],[]);
+  assert.equal(whole.spending.total,12.5);assert.equal(whole.transactions.length,0);
+  const partial=c.acctFinPeriodExport(from,to,[],[carry('2026-10-05',30)],[]);
+  assert.equal(partial.spending.total,null);assert.equal(partial.transactions.length,0);
+  const weeks={'2026-10-05':{inc_salary:120}};
+  Object.assign(c,{ledgerOf:()=>[],txnData:[],weekIncome:w=>w.inc_salary,weekVarTotal:()=>0});
+  assert.equal(c.budPeriodLegacy(range,weeks).incomplete,true);
+  const incomeOnly=c.budPeriodLegacy(range,weeks,{spendingOnly:true});
+  assert.equal(c.acctFinPeriodExport(from,to,[],[],[],incomeOnly).spending.total,0);
+});
+
 test('archive retains nonzero balances, statements and pending payments, and restoration works',()=>{
   for(const id of ['cash','save','card']){
     const f=fixture(),list=seed();list[2].repayments=[{id:'pending',status:'pending',amount:50}];f.c.saveAccounts(list);

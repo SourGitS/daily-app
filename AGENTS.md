@@ -1,5 +1,13 @@
 # Daily — Agent Handoff
 
+## v474 daily tracking repairs — 2026-12-08
+
+- Workouts preserve same-day draft sets and notes, give an explicit choice when switching days and update an explicitly continued partial session. Retrying a failed save records one session. Log discards an untouched saved buffer on a later day, counts performed sets consistently and compares split prescriptions. Reduced Motion uses stationary completion feedback.
+- Habits use the account-scoped `daily_habit_records` store and `habitRecords` cloud path. Stable IDs preserve independent check-offs, undo, reorder and removal. Historical target counts use dated evidence. Existing check-offs survive migration, with older targets shown as unknown where necessary. Refresh older devices before editing habits after the new format is in use. Home preserves habit focus and reconciles dates after midnight.
+- Month and Year include recorded purchases and refunds in expense-only periods. Manual edits preserve historical categories and absent payment accounts, protect linked reimbursements and reject stale CSV previews. Accounts date-range exports include both ledger and account-recorded transfers once. Budget snapshots received during editing apply once the editor releases focus.
+- Food search retains keyboard focus. Journal edits preserve independent title and body changes, backdated entries show the selected date and a failed first write retains the draft. Guest attachment can resume an interrupted copy. The offline worker uses available cached shell assets on transient errors, and updates allow open forms to finish.
+- Verification uses synthetic accounts. The new regression journeys run through the existing browser fixtures at phone width in Chrome and WebKit. Physical iPhone behavior and production Firebase synchronization require separate verification.
+
 ## v469 Daily apps directory — 2026-11-23
 
 - Settings → Daily apps keeps the official addresses for Daily, Daily on TV, DAILY TV Remote and Manhua Hub in one always-available directory. Search terms including apps, projects, links, bookmark, download, remote, TV and iPhone reveal it on phone and desktop.

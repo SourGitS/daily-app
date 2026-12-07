@@ -56,7 +56,10 @@ function categoryActivityModel(){
   // Aggregate-only legacy spending cannot be assigned to individual days.
   weekly[key]={goal,incomplete:Math.abs(weekVarTotal(w,key)-sum)>.01||!!(period?.incomplete&&period.range.start===key)};
  });
- return categoryPaceModel({dates,today:getLocalDate(),weekly,transactions:txnData,habitLog:habitsLog,habitCount:habitsData.length});
+ return categoryPaceModel({dates,today:getLocalDate(),weekly,transactions:txnData,habitLog:habitsLog,habitCount:habitsData.length}).map(day=>{
+  const summary=habitDaySummary(day.date);
+  return {...day,habits:summary.done,habitCount:summary.count};
+ });
 }
 function categoryActivityMark(state,label){
  const scored=state==='on'||state==='over';
@@ -70,17 +73,18 @@ function categoryActivity(){
  row('Spending',data.map(d=>categoryActivityMark(d.state,'Spending · '+categoryDate(d.date)+': '+labels[d.state]+(d.allowance!==null?' · '+fmtMoneyExact(d.spent)+' recorded / '+fmtMoneyExact(d.allowance)+' pace':'')+(d.date===getLocalDate()?' · Today so far':''))).join(''))+
  row('Habits',data.map(d=>{
   const state=d.habits===null||!d.habitCount?'unscored':d.habits===d.habitCount?'on':'over';
-  const label=!d.habitCount?'No habits set':d.habits===null?'No habit log':d.habits+' of '+d.habitCount+' habits completed'+(state==='on'?' · All habits complete':' · Not all habits complete');
+  const label=d.habitCount===null?(d.habits===null?'No habit log':d.habits+' completed · Earlier target unknown'):!d.habitCount?'No habits set':d.habits===null?'No habit log':d.habits+' of '+d.habitCount+' habits completed'+(state==='on'?' · All habits complete':' · Not all habits complete');
   return categoryActivityMark(state,'Habits · '+categoryDate(d.date)+': '+label+(d.date===getLocalDate()?' · Today so far':''));
  }).join(''))+'</div>'+categoryLink('activity','Open spending in Budget');
 }
 function categoryHabits(all=false){
+ if(typeof habitDisplayedDay!=='undefined')habitDisplayedDay=getLocalDate();
  const done=new Set((habitsLog[getLocalDate()]||[]).filter(i=>i>=0&&i<habitsData.length));
  const limit=layoutMode()==='mobile'?6:2;
  if(!categoryHabitRows||categoryHabitRows.date!==getLocalDate()||categoryHabitRows.total!==habitsData.length||categoryHabitRows.limit!==limit)categoryHabitRows={date:getLocalDate(),total:habitsData.length,limit,ids:habitsData.map((_,i)=>i).filter(i=>!done.has(i)).concat([...done]).slice(0,limit)};
  const ids=all||habitsData.length<=limit?habitsData.map((_,i)=>i):categoryHabitRows.ids;
  const heading=categoryHeading('habits')+'<p class="cat-feature">'+done.size+' <small>/ '+habitsData.length+' done today</small></p>';
- const rows='<div class="cat-habit-list">'+ids.map(i=>'<label class="cat-habit"><input type="checkbox" data-cat-habit="'+i+'"'+(done.has(i)?' checked':'')+'><span>'+categoryEscape(habitsData[i])+'</span></label>').join('')+(!habitsData.length?'<p class="cat-copy">Add a habit to start your routine.</p>':'')+'</div>';
+ const rows='<div class="cat-habit-list">'+ids.map(i=>'<label class="cat-habit"><input type="checkbox" data-cat-habit="'+i+'"'+(done.has(i)?' checked':'')+(typeof habitControlAttrs==='function'?habitControlAttrs(i):'')+'><span>'+categoryEscape(habitsData[i])+'</span></label>').join('')+(!habitsData.length?'<p class="cat-copy">Add a habit to start your routine.</p>':'')+'</div>';
  return (all?'<header class="cat-habit-head">'+heading+'<button class="cat-close" type="button" aria-label="Close habits" onclick="this.closest(\'dialog\').close()">×</button></header>':heading)+rows+(all?'<footer class="cat-habit-actions"><button type="button" class="stg-btn" data-cat-action="habits-edit">Manage habits</button><button type="button" class="stg-btn primary" onclick="this.closest(\'dialog\').close()">Done</button></footer>':categoryAction(habitsData.length>limit?'habits':'habits-edit',habitsData.length>limit?'View all '+habitsData.length:'Manage habits'));
 }
 function categoryShopping(){const p=kitShopComputePlan(),items=p.pantryNeeds.concat(Object.values(p.normal).filter(x=>!kitShopRowChecked(x,p.pantryId)));return categoryHeading('shopping')+'<p class="cat-feature">'+kitShopCountLeft(p)+' <small>items to pick up</small></p><p class="cat-copy">'+categoryEscape(items.slice(0,3).map(x=>x.name).join(', ')||'Your shopping list is clear.')+'</p>'+categoryLink('shopping');}
@@ -222,8 +226,32 @@ function categoryNavigate(id,week){
  if(id==='review'){wkrOpenWeek(week||categoryReviewWeek());return;}
  setView('stats');if(id==='stats'){setStatsTab(categoryTopic==='weight'?'body':'training');return;}if(id==='weight')setStatsTab('body');else if(id==='records')setStatsTab('training');
 }
-function categoryHabitDialog(){let d=document.getElementById('category-habit-dialog');if(!d){d=document.createElement('dialog');d.id='category-habit-dialog';d.className='cat-dialog';d.setAttribute('aria-labelledby','cat-habit-title');document.body.append(d);}const focus=d.contains(document.activeElement)?document.activeElement.dataset.catHabit:null,top=d.querySelector('.cat-habit-list')?.scrollTop||0;d.innerHTML=categoryHabits(true);d.querySelector('h2').id='cat-habit-title';if(!d.open)d.showModal();d.querySelector('.cat-habit-list').scrollTop=top;if(focus!=null)d.querySelector('[data-cat-habit="'+focus+'"]')?.focus({preventScroll:true});}
-document.addEventListener('change',e=>{const input=e.target.closest('[data-cat-habit]');if(!input)return;toggleHabit(Number(input.dataset.catHabit));if(S.view==='home')renderHome();if(document.getElementById('category-habit-dialog')?.open)categoryHabitDialog();});
+function categoryHabitDialog(){
+ let dialog=document.getElementById('category-habit-dialog');
+ if(!dialog){
+  dialog=document.createElement('dialog');dialog.id='category-habit-dialog';dialog.className='cat-dialog';
+  dialog.setAttribute('aria-labelledby','cat-habit-title');document.body.append(dialog);
+ }
+ const focus=dialog.contains(document.activeElement)?document.activeElement.dataset.habitId:null;
+ const top=dialog.querySelector('.cat-habit-list')?.scrollTop||0;
+ dialog.innerHTML=categoryHabits(true);dialog.querySelector('h2').id='cat-habit-title';
+ if(!dialog.open)dialog.showModal();
+ dialog.querySelector('.cat-habit-list').scrollTop=top;
+ if(focus)dialog.querySelector('[data-habit-id="'+focus+'"]')?.focus({preventScroll:true});
+}
+function categoryRefreshHabits(){
+ const card=document.querySelector('#home-content .cat-habits'),activity=document.querySelector('#home-content .cat-activity');
+ if(card){
+  const focus=card.contains(document.activeElement)?document.activeElement.dataset.habitId:null;
+  card.innerHTML=categoryHabits();
+  if(focus)card.querySelector('[data-habit-id="'+focus+'"]')?.focus({preventScroll:true});
+ }
+ if(activity)activity.innerHTML=categoryActivity();
+}
+document.addEventListener('change',e=>{
+ const input=e.target.closest('[data-cat-habit]');
+ if(input)toggleHabit(Number(input.dataset.catHabit),input);
+});
 document.addEventListener('click',e=>{
  const row=e.target.closest('[data-cat-planner-task]');
  if(row){

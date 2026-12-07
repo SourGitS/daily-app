@@ -112,7 +112,7 @@ function dailyRestoreStage(data, time) {
     k!==DAILY_RESTORE_MARK && !['__proto__','prototype','constructor'].includes(k);
   for (const [key,input] of Object.entries(data)) {
     if(!/^(daily_|wt_|kitchen_)/.test(key) || /_ts$/.test(key)||/^daily_finance_(pending|seen)_/.test(key)||/^daily_blob_pending_/.test(key)||
-       ['daily_weather_cache','daily_weather_forecast_mobile','daily_planner_period','daily_planner_guest_tasks','daily_pantry_ui','daily_nav_ui','daily_budget_ui'].includes(key)) continue;
+       ['daily_weather_cache','daily_weather_forecast_mobile','daily_planner_period','daily_planner_guest_tasks','daily_habit_guest_import','daily_pantry_ui','daily_nav_ui','daily_budget_ui'].includes(key)) continue;
     const raw = typeof input==='string'?input:JSON.stringify(input);
     let value = input;
     if(dailyRestoreArrayKeys.has(key)||dailyRestoreObjectKeys.has(key)||key==='wt_notes'||
@@ -188,10 +188,12 @@ function dailyRestoreStage(data, time) {
       updates[path]={v:encoded,t:time,restoreAt:time,...(dailyFinancePaths[path]?{recordSync:1}:{})};
     }
   }
+  const habitPartial=typeof habitStageRestore==='function'&&habitStageRestore(writes,updates,time);
   if(!writes.size)throw Error('No restorable Daily data was found.');
-  return {writes,updates,time};
+  return {writes,updates,time,habitPartial};
 }
 function dailyRestoreAdvanceGenerations(plan,before){
+  if(typeof habitAdvanceRestore==='function')habitAdvanceRestore(plan,before);
   // Even a lagging device, or two restores in one millisecond, must create a distinct
   // generation. The compare-and-swap below still checks the exact snapshot used here.
   for(const [key,field] of Object.entries(dailyRestoreGenerationalStores)){
@@ -211,6 +213,7 @@ function dailyRestoreWriteLocal(plan) {
   try {
     for(const key of [...plan.writes.keys()])if(dailyBlobIntent(key))plan.writes.set(dailyBlobPendingKey(key),null);
     if(plan.writes.has('daily_planner_tasks'))plan.writes.set('daily_planner_guest_tasks',null);
+    if(plan.writes.has('daily_habit_records'))plan.writes.set('daily_habit_guest_import',null);
     for(const key of Object.keys(dailyRestoreGenerationalStores))if(plan.writes.has(key)){
       plan.writes.set(key+'_restore_ts',String(dailyRestoreCutoff(plan.updates[dailyRestoreSpecial[key]])));
     }

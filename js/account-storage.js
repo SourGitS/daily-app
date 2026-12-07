@@ -34,30 +34,63 @@ const localStorage=dailyScopedStorage(dailyNativeStorage,dailyNativeStorage.getI
 function dailyAccountMatches(user){
   return localStorage.scope===(user?'user:'+user.uid:'guest')||(!user&&localStorage.scope==='legacy');
 }
+function dailyAttachOfflineRecords(source,destination,marker,previousKeys){
+  // The destination was empty when the owner authorised the copy. Replay from
+  // the original guest namespace if the page stopped before it was complete.
+  const values=new Map();
+  for(const key of source.keys()){
+    if(key==='daily_weather_cache'||key==='daily_planner_tasks_restore_ts'||key==='daily_planner_guest_tasks'||
+       key==='daily_habit_guest_import'||key.startsWith('daily_finance_seen_'))continue;
+    const value=source.getItem(key);
+    if(value!==null)values.set(key,value);
+  }
+  if(values.has('daily_planner_tasks')){
+    // A guest's previous restore generation belongs to its own history.
+    let tasks=[];
+    if(source.scope===localStorage.scope&&typeof plannerTasks==='function')tasks=plannerTasks();
+    else if(typeof plannerReadTask==='function'){
+      let rows;try{rows=JSON.parse(values.get('daily_planner_tasks'));}catch{}
+      if(Array.isArray(rows))tasks=rows.map(plannerReadTask).filter(Boolean);
+    }
+    if(tasks.length)values.set('daily_planner_guest_tasks',JSON.stringify(tasks.map(row=>row.id)));
+  }
+  if(values.has('daily_habit_records'))values.set('daily_habit_guest_import','1');
+  // Record which keys this copy owns before touching the destination. A retry
+  // reconciles source deletions without removing unrelated destination keys.
+  const keys=[...new Set([...previousKeys,...values.keys()])];
+  dailyNativeStorage.setItem(marker,JSON.stringify({scope:source.scope,keys}));
+  for(const key of previousKeys){
+    if(key!=='daily_weather_cache'&&!values.has(key))destination.removeItem(key);
+  }
+  for(const [key,value] of values)destination.setItem(key,value);
+}
 function dailySwitchAccount(user){
   if(dailyAccountMatches(user))return false;
   const target=user?'user:'+user.uid:'guest';
   const destination=dailyScopedStorage(dailyNativeStorage,target);
-  if(user&&(localStorage.scope==='legacy'||localStorage.scope==='guest')){
+  const marker='daily-account-attach:'+encodeURIComponent(target);
+  let pending;
+  try{pending=user&&JSON.parse(dailyNativeStorage.getItem(marker));}catch{}
+  let sourceScope=pending?.scope;
+  if(user&&!sourceScope&&(localStorage.scope==='legacy'||localStorage.scope==='guest')){
     let profile={};try{profile=JSON.parse(localStorage.getItem('daily_profile')||'{}')||{};}catch(e){}
     const meaningful=!!profile.onboardingVersion||dailyHasOfflineRecords(localStorage);
     if(!meaningful)dailyKeepOnboardingDraft(user.uid);
-    const hasDestination=Array.from({length:destination.length},(_,i)=>destination.key(i)).some(k=>k!=='daily_weather_cache');
+    const hasDestination=destination.keys().some(k=>k!=='daily_weather_cache');
     if(meaningful&&!hasDestination&&confirm('This browser has existing offline Daily data. Does it belong to '+(user.displayName||'this account')+'?\n\nOK: attach it to this account. Cancel: load only this account’s cloud data. The previous offline copy is retained on this device.')){
-      for(let i=0;i<localStorage.length;i++){
-        const k=localStorage.key(i);
-        if(k==='daily_weather_cache'||k==='daily_planner_tasks_restore_ts'||k==='daily_planner_guest_tasks'||k.startsWith('daily_finance_seen_'))continue;
-        destination.setItem(k,localStorage.getItem(k));
-        // Attaching this guest's actions is an explicit import. A guest restore generation
-        // belongs to that device, not to the signed-in user's cloud history.
-        if(k==='daily_planner_tasks'&&typeof plannerTasks==='function'){
-          const ids=plannerTasks().map(row=>row.id);
-          if(ids.length)destination.setItem('daily_planner_guest_tasks',JSON.stringify(ids));
-        }
-      }
+      sourceScope=localStorage.scope;
     }
   }
-  dailyNativeStorage.setItem('daily-account-active',target);
+  try{
+    if(sourceScope==='guest'||sourceScope==='legacy'){
+      dailyAttachOfflineRecords(dailyScopedStorage(dailyNativeStorage,sourceScope),destination,marker,Array.isArray(pending?.keys)?pending.keys:[]);
+      dailyNativeStorage.removeItem(marker);
+    }
+    dailyNativeStorage.setItem('daily-account-active',target);
+  }catch{
+    alert('Daily could not finish switching accounts. Your original records are still on this device. Free some storage and reopen Daily to retry.');
+    return true;
+  }
   document.body.inert=true;
   document.body.style.visibility='hidden';
   // Finish revocation before reloading, so a queued push cannot target the previous account.
@@ -70,7 +103,7 @@ function dailySwitchAccount(user){
 }
 function dailyHasOfflineRecords(storage){
   const stores=['wt_sessions','wt_weight','wt_notes','daily_budget','daily_transactions','daily_ledger',
-    'daily_accounts','daily_reviews','daily_planner_tasks','daily_savings_log','wt_plans','kitchen_recipes',
+    'daily_accounts','daily_reviews','daily_planner_tasks','daily_habit_records','daily_savings_log','wt_plans','kitchen_recipes',
     'daily_nutrition_log','daily_my_foods','daily_habits_log','daily_cal_history','daily_saved_foods',
     'daily_cc_log','wt_exercise_lib','kitchen_shopping_selected','kitchen_shopping_manual','wt_calories'];
   const records=stores.some(key=>{

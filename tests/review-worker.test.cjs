@@ -53,3 +53,23 @@ test('online assets remain accessible when browser cache storage is unavailable'
   const f=fixture();f.caches.open=async()=>{throw Error('storage unavailable')};
   f.ctx.fetch=async()=>new Response('online');assert.equal(await(await f.fetch(scope+'js/app.js')).text(),'online');
 });
+test('a transient server error opens the cached shell and assets and preserves real errors on a miss',async()=>{
+  const f=fixture();await f.run('install');
+  const [store]=f.stores.values();
+  // The canonical root may be missing even when index.html is cached.
+  store.delete(scope);
+  for(const status of [408,429,500,503,504]){
+    f.ctx.fetch=async()=>new Response('temporary outage',{status});
+    for(const [url,options] of [[scope+'?tv=1',{mode:'navigate'}],[scope+'js/app.js',{}],[scope+'css/brand.css',{}]]){
+      const response=await f.fetch(url,options);assert.equal(response.status,200);
+      assert.equal(await response.text(),'precache');
+    }
+  }
+  store.delete(scope+'js/app.js');
+  const miss=await f.fetch(scope+'js/app.js');assert.equal(miss.status,504);assert.equal(await miss.text(),'temporary outage');
+  for(const status of [401,403,404]){
+    f.ctx.fetch=async()=>new Response('original',{status});
+    assert.equal((await f.fetch(scope+'?tv=1',{mode:'navigate'})).status,status);
+  }
+  assert.equal(f.fetch(scope+'api/expenses'),undefined);
+});

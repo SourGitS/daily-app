@@ -72,18 +72,50 @@ function acctFinStatementImportOpen(id){
     '<p>Importing statement figures never changes balances, spending or income. Printed repayment totals are reference figures, not new payments.</p>'+
     '<button type="button" class="stg-btn" onclick="acctFinStatementTemplate()">Download CSV template</button>'+
     '<div class="stg-field"><label for="fin-import-file">CSV file (optional)</label><input id="fin-import-file" type="file" accept=".csv,text/csv" onchange="acctFinImportFile(this)"></div>'+
-    '<div class="stg-field"><label for="fin-import-text">Or paste CSV</label><textarea id="fin-import-text" rows="7" maxlength="262144"></textarea></div>'+
+    '<div class="stg-field"><label for="fin-import-text">Or paste CSV</label><textarea id="fin-import-text" rows="7" maxlength="262144" oninput="acctFinImportTextChanged()"></textarea></div>'+
     '<button type="button" class="stg-btn" onclick="acctFinStatementImportReview()">Review rows</button><div id="fin-import-preview"></div>',
     'acctFinStatementImportConfirm','Import selected statements');
+  acctFinClearStatementReview();
+}
+function acctFinClearStatementReview(){
+  acctToolDraft.rows=[];
+  acctToolDraft.reviewText=null;
+  const preview=document.getElementById('fin-import-preview');
+  preview.replaceChildren();
+  preview.closest('form').querySelector('button[type="submit"]').disabled=true;
+}
+function acctFinImportTextChanged(){
+  if(acctToolDraft?.kind!=='statement-import')return;
+  acctToolDraft.fileRead=null;
+  acctToolDraft.sourceName='';
+  acctFinClearStatementReview();
+  document.getElementById('acct-tools-error').textContent='';
 }
 async function acctFinImportFile(input){
-  const draft=acctToolDraft,file=input.files?.[0];if(!draft||!file)return;
-  try{if(file.size>262144)throw new Error('Use a CSV of 256 KB or less.');const text=await file.text();if(acctToolDraft!==draft)return;document.getElementById('fin-import-text').value=text;draft.sourceName=file.name;draft.rows=[];document.getElementById('fin-import-preview').textContent='File loaded. Select Review rows before saving.';}
-  catch(e){if(acctToolDraft===draft)document.getElementById('acct-tools-error').textContent=e.message;}
+  const draft=acctToolDraft,file=input.files?.[0];if(draft?.kind!=='statement-import'||!file)return;
+  acctFinImportTextChanged();
+  draft.fileRead=file;
+  const field=document.getElementById('fin-import-text');
+  field.value='';
+  try{
+    if(file.size>262144)throw new Error('Use a CSV of 256 KB or less.');
+    const text=await file.text();
+    if(acctToolDraft!==draft||draft.fileRead!==file)return;
+    field.value=text;draft.sourceName=file.name;
+    document.getElementById('fin-import-preview').textContent='File loaded. Select Review rows before saving.';
+  }catch(e){
+    if(acctToolDraft===draft&&draft.fileRead===file)document.getElementById('acct-tools-error').textContent=e.message;
+  }
 }
 function acctFinStatementImportReview(){
   const d=acctToolDraft;if(d?.kind!=='statement-import')return;
-  try{acctFinGuard(d);d.reviewText=document.getElementById('fin-import-text').value;d.rows=acctFinStatementCsvRows(loadAccounts().find(a=>a.id===d.id),d.reviewText,d.sourceName);
+  acctFinClearStatementReview();
+  try{
+    acctFinGuard(d);
+    const text=document.getElementById('fin-import-text').value;
+    d.rows=acctFinStatementCsvRows(loadAccounts().find(a=>a.id===d.id),text,d.sourceName);
+    d.reviewText=text;
+    document.getElementById('fin-import-preview').closest('form').querySelector('button[type="submit"]').disabled=!d.rows.some(row=>row.status==='ready');
     document.getElementById('fin-import-preview').innerHTML=d.rows.map((r,i)=>'<div class="acct-record"><label><input type="checkbox" data-import-row="'+i+'"'+(r.status==='ready'?' checked':' disabled')+'> Row '+r.row+'</label><span>'+escText(r.input?.statementDate||'')+(r.input?' · '+fmtMoneyExact(Number(r.input.balance)):'')+'</span><small>'+escText(r.message)+'</small></div>').join('');document.getElementById('acct-tools-error').textContent='';
   }catch(e){document.getElementById('acct-tools-error').textContent=e.message;}
 }
@@ -95,7 +127,114 @@ function acctFinStatementImportConfirm(){
 }
 function acctFinDownload(filename,text,type){const url=URL.createObjectURL(new Blob([text],{type:type||'application/json'})),a=document.createElement('a');a.href=url;a.download=filename;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 function acctFinStatementTemplate(){acctFinDownload('daily-statements-template.csv','statement_date,due_date,closing_balance,minimum,interest,fees,status,opening_balance,purchases,repayments,credits,period_start,source\n2026-09-16,2026-10-12,400,20,0,0,historical,300,200,100,0,2026-08-17,Example statement\n','text/csv');}
+
+function acctFinReportAmount(value){
+  if(typeof value!=='number'&&(typeof value!=='string'||!/^[-+]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(value.trim())))return null;
+  try{return acctFinMoney(value);}catch{return null;}
+}
+
+function acctFinReportBalances(account,from,to){
+  let opening=null,closing=null;
+  // Ordinary readings on the first day may already include that day's spending.
+  // Only an explicitly recorded opening can establish the start from that date.
+  for(const entry of Array.isArray(account.history)?account.history:[]){
+    if(!entry||!budDateValid(entry.date)||entry.date>to||entry.kind==='available')continue;
+    const amount=acctFinReportAmount(entry.balance);
+    if(amount===null)continue;
+    const reading={amount,recordedOn:entry.date};
+    if(entry.kind)reading.kind=entry.kind;
+    const newer=previous=>!previous||entry.date>previous.recordedOn||
+      (entry.date===previous.recordedOn&&(entry.kind!=='opening'||previous.kind==='opening'));
+    if((entry.date<from||(entry.date===from&&entry.kind==='opening'))&&newer(opening))opening=reading;
+    if(newer(closing))closing=reading;
+  }
+  const unknown={amount:null,recordedOn:null};
+  return {id:account.id,name:account.name,type:account.type,archivedAt:account.archivedAt||null,
+    opening:opening||unknown,closing:closing||unknown};
+}
+
+function acctFinPeriodExport(from,to,accounts,transactions,ledger,legacy){
+  if(!budDateValid(from)||!budDateValid(to)||from>to)throw new Error('Choose a valid start and end date.');
+  const range={start:from,end:to};
+  const receipts=acctRecordedTransfers(accounts,ledger.filter(row=>row?.kind==='transfer'));
+  const period=budPeriodCompute(range,{},[...ledger,...receipts],transactions,{},legacy);
+  // Export only the selected activity. Raw records can contain revisions, balance-link
+  // baselines and source documents for dates outside the requested period.
+  function activity(rows,fields){
+    return rows.map(row=>{
+      const item={id:row.id,date:row.date,amount:acctFinReportAmount(row.amount)};
+      for(const key of fields){
+        if(['string','number','boolean'].includes(typeof row[key]))item[key]=row[key];
+      }
+      return item;
+    }).sort((a,b)=>a.date.localeCompare(b.date));
+  }
+  const purchases=activity(period.purchases,['catId','acctId','merchant','note','essential']);
+  const events=activity(period.rows,['kind','streamId','incomeType','fixCatId','acctId','fromAcctId','toAcctId','expenseId','note','reason','balanceKind']);
+  function sum(amounts){
+    if(amounts.includes(null))return null;
+    const cents=amounts.reduce((total,amount)=>total+acctFinCents(amount),0);
+    return Number.isSafeInteger(cents)?cents/100:null;
+  }
+  const datedPurchases=sum(purchases.map(row=>row.amount));
+  const billsPaid=sum(events.filter(row=>row.kind==='bill_payment').map(row=>row.amount));
+  const undatedPurchases=acctFinReportAmount(period.legacySpent);
+  const total=sum([datedPurchases,billsPaid,undatedPurchases]);
+  const incomplete=period.incomplete||total===null;
+  return {
+    format:'daily-finance-period',version:1,from,to,currency:'AUD',
+    balanceBasis:'Opening uses a first-day opening reading or the last balance recorded before the period. Closing uses the last balance recorded through the end date. A missing reading is unknown.',
+    spending:{purchases:datedPurchases,billsPaid,undatedPurchases,total:incomplete?null:total,incomplete,
+      basis:'Gross purchases plus bills paid. Complete legacy weeks contribute undated spending. Transfers, savings and reimbursements are separate ledger activity.'},
+    accounts:accounts.filter(Boolean).map(account=>acctFinReportBalances(account,from,to)),
+    transactions:purchases,ledger:events
+  };
+}
 function acctFinExport(){
+  const today=getLocalDate();
+  acctToolDraft={kind:'finance-export',scope:localStorage.scope,uid:acctToolUid()};
+  acctToolForm('Export finance records',
+    '<div class="stg-field"><label for="fin-export-period">Period</label>'+
+    '<select id="fin-export-period" onchange="acctFinExportChange()"><option value="range">Date range</option><option value="all">All dates</option></select></div>'+
+    '<div id="fin-export-dates"><div class="acct-tools-grid">'+
+    acctToolField('fin-export-from','From','date',today.slice(0,8)+'01')+
+    acctToolField('fin-export-to','To','date',today)+'</div></div>'+
+    '<p id="fin-export-description"></p>',
+    'acctFinExportSubmit','Download JSON');
+  acctFinExportChange();
+  document.getElementById('fin-export-period').focus();
+}
+function acctFinExportChange(){
+  const all=document.getElementById('fin-export-period').value==='all';
+  document.getElementById('fin-export-dates').hidden=all;
+  document.getElementById('acct-tools-error').textContent='';
+  document.getElementById('fin-export-description').textContent=all
+    ?'Download all saved accounts, transactions, ledger entries, budgets and categories.'
+    :'Includes purchases and paid bills from the first date through the last. Opening and closing balances show their recorded dates. Missing balances are marked unknown.';
+}
+function acctFinExportSubmit(){
+  const error=document.getElementById('acct-tools-error');
+  if(acctToolDraft?.kind!=='finance-export'||acctToolDraft.uid!==acctToolUid()||acctToolDraft.scope!==localStorage.scope||document.body.inert){
+    error.textContent='Your account changed. Reopen Export for the current account.';
+    return;
+  }
+  try{
+    if(document.getElementById('fin-export-period').value==='all'){
+      acctFinExportAll();
+    }else{
+      const from=document.getElementById('fin-export-from').value,to=document.getElementById('fin-export-to').value;
+      if(!budDateValid(from)||!budDateValid(to))throw new Error('Enter a valid start and end date.');
+      if(from>to)throw new Error('The end date must be on or after the start date.');
+      const legacy=budPeriodLegacy({start:from,end:to},budgetData,{spendingOnly:true});
+      const snapshot=acctFinPeriodExport(from,to,loadAccounts(),txnData,ledgerData,legacy);
+      snapshot.exportedAt=new Date().toISOString();
+      acctFinDownload('daily-finance-'+from+'-to-'+to+'.json',JSON.stringify(snapshot,null,2));
+      showToast('Finance snapshot exported.');
+    }
+    acctToolClose();
+  }catch(e){error.textContent=e.message;}
+}
+function acctFinExportAll(){
   const keys=['daily_accounts','daily_transactions','daily_ledger','daily_budget','daily_budget_cycles','daily_budget_inc_cats','daily_budget_var_cats','daily_budget_fix_cats'];
   const records=Object.fromEntries(keys.map(k=>[k,lsLoad(k,null)]));
   acctFinDownload('daily-finance-records-'+getLocalDate()+'.json',JSON.stringify({format:'daily-finance-records',version:1,exportedAt:new Date().toISOString(),records},null,2));showToast('Finance records exported. Use Settings for a full restorable app backup.');

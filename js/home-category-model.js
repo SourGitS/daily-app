@@ -41,7 +41,7 @@ function categoryPaceModel({dates,today,weekly,transactions,habitLog,habitCount}
   const d=new Date(date+'T12:00:00'),day=(d.getDay()+6)%7,monday=new Date(d);monday.setDate(d.getDate()-day);
   const key=monday.getFullYear()+'-'+String(monday.getMonth()+1).padStart(2,'0')+'-'+String(monday.getDate()).padStart(2,'0'),w=weekly[key];
   const entries=(transactions||[]).filter(t=>t&&t.date>=key&&t.date<=date);
-  const hasDay=entries.some(t=>t.date===date),invalid=entries.some(t=>t.amount===null||t.amount===undefined||t.amount===''||!Number.isFinite(Number(t.amount))||Number(t.amount)<0);
+  const hasDay=entries.some(t=>t.date===date),invalid=entries.some(t=>!(typeof t.amount==='number'||typeof t.amount==='string'&&t.amount.trim())||!Number.isFinite(Number(t.amount)));
   const spent=entries.reduce((n,t)=>n+(Number(t.amount)||0),0),target=w&&Number(w.goal);
   const state=date>today?'future':!w||!Number.isFinite(target)||target<=0?'no-target':w.incomplete||invalid?'unknown':!hasDay?'no-entries':spent<=target*(day+1)/7+.005?'on':'over';
   return {date,state,spent,target:target>0?target:null,allowance:target>0?target*(day+1)/7:null,habits:date>today||!Object.prototype.hasOwnProperty.call(habitLog||{},date)?null:validDone(habitLog[date]),habitCount};

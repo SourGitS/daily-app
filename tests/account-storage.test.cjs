@@ -1,10 +1,10 @@
 const test=require('node:test'),assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs');
 function fixture(seed={},confirm=false){
-  const m=new Map(Object.entries(seed)),listeners={};let reloads=0,confirms=0;
+  const m=new Map(Object.entries(seed)),listeners={},alerts=[];let reloads=0,confirms=0;
   const native={getItem:k=>m.get(k)??null,setItem:(k,v)=>m.set(k,String(v)),removeItem:k=>m.delete(k),key:i=>[...m.keys()][i]??null,get length(){return m.size;}};
-  const c=vm.createContext({window:{localStorage:native,location:{reload:()=>reloads++},addEventListener:(name,fn)=>listeners[name]=fn},document:{body:{style:{}}},confirm:()=>{confirms++;return confirm;}});
+  const c=vm.createContext({window:{localStorage:native,location:{reload:()=>reloads++},addEventListener:(name,fn)=>listeners[name]=fn},document:{body:{style:{}}},confirm:()=>{confirms++;return confirm;},alert:message=>alerts.push(message)});
   vm.runInContext(fs.readFileSync('js/account-storage.js','utf8'),c);
-  return {c,m,native,listeners,get reloads(){return reloads;},get confirms(){return confirms;}};
+  return {c,m,native,listeners,alerts,get reloads(){return reloads;},get confirms(){return confirms;}};
 }
 test('account B starts empty on the same browser and account A remains recoverable',()=>{
   const f=fixture({'daily-account-active':'user:A','daily-account:user%3AA:daily_budget_fix_cats':'[{"name":"Private gym"}]'});
@@ -28,6 +28,44 @@ test('explicit legacy attachment copies data and timestamps without advancing th
   const f=fixture({daily_profile:'{"onboardingVersion":2}',daily_budget:'{"private":true}',daily_budget_ts:'13',daily_weather_cache:'weather'},true);
   f.c.dailySwitchAccount({uid:'A'});const a=f.c.dailyScopedStorage(f.native,'user:A');
   assert.equal(a.getItem('daily_budget_ts'),'13');assert.equal(a.getItem('daily_budget'),'{"private":true}');assert.equal(f.native.getItem('daily_budget_ts'),'13');
+});
+test('a confirmed guest attachment survives a full device and resumes only for its approved account',()=>{
+  const source='daily-account:guest:',dest='daily-account:user%3AA:';
+  const values={daily_profile:'{"onboardingVersion":2}',daily_habits:'["Read"]',daily_transactions:'[{"id":"lunch"}]'};
+  const disk={'daily-account-active':'guest'};
+  for(const [key,value] of Object.entries(values))disk[source+key]=value;
+  const first=fixture(disk,true),write=first.native.setItem;
+  first.native.setItem=(key,value)=>{
+    if(key===dest+'daily_transactions')throw Error('quota');
+    return write(key,value);
+  };
+  assert.equal(first.c.dailySwitchAccount({uid:'A'}),true);
+  assert.equal(first.native.getItem('daily-account-active'),'guest');
+  assert.equal(first.reloads,0);assert.match(first.alerts[0],/reopen Daily/i);
+  assert.equal(first.native.getItem(dest+'daily_profile'),values.daily_profile);
+  assert.equal(first.native.getItem(dest+'daily_transactions'),null);
+  for(const [key,value] of Object.entries(values))assert.equal(first.native.getItem(source+key),value);
+
+  // The incomplete copy must not grant permission to attach those records to B.
+  const other=fixture(Object.fromEntries(first.m),false);
+  other.c.dailySwitchAccount({uid:'B'});assert.equal(other.confirms,1);
+  assert.equal(other.c.dailyScopedStorage(other.native,'user:B').getItem('daily_habits'),null);
+
+  const retry=fixture(Object.fromEntries(other.m));
+  retry.c.dailySwitchAccount({uid:'A'});assert.equal(retry.confirms,0);
+  assert.equal(retry.native.getItem('daily-account-active'),'user:A');
+  assert.equal(retry.reloads,1);
+  for(const [key,value] of Object.entries(values)){
+    assert.equal(retry.native.getItem(dest+key),value);
+    assert.equal(retry.native.getItem(source+key),value);
+  }
+  assert.equal(retry.native.getItem('daily-account-attach:user%3AA'),null);
+});
+test('a deliberate habit record alone counts as guest data and is marked for account reconciliation',()=>{
+  const f=fixture({daily_habit_records:'{"version":1,"days":{"2026-12-03":{}}}'},true);
+  f.c.dailySwitchAccount({uid:'A'});const a=f.c.dailyScopedStorage(f.native,'user:A');
+  assert.equal(f.confirms,1);assert.equal(a.getItem('daily_habit_guest_import'),'1');
+  assert.equal(f.native.getItem('daily_habit_guest_import'),null);
 });
 test('sign-out opens a separate guest scope; backups enumerate only current account application keys',()=>{
   const f=fixture({'daily-account-active':'user:A','firebase:auth':'sdk','daily-account:user%3AA:daily_profile':'A','daily-account:user%3AB:daily_profile':'B',daily_weather_cache:'weather'});

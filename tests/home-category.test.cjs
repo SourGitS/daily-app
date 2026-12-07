@@ -58,7 +58,9 @@ function pace(extra={}){return categoryPaceModel({dates:['2026-10-19','2026-10-2
 test('spending is cumulative weekly pace, allowing recovery after an expensive day',()=>{assert.deepEqual(pace().map(d=>d.state),['over','on','no-entries']);assert.deepEqual(pace().map(d=>d.allowance),[20,40,60]);});
 test('missing targets, undated totals, invalid amounts and future days cannot imply success',()=>{
  assert.equal(pace({weekly:{}})[0].state,'no-target');assert.equal(pace({weekly:{'2026-10-19':{goal:140,incomplete:true}}})[0].state,'unknown');
- for(const amount of [null,undefined,'',NaN,-1])assert.equal(pace({transactions:[{date:'2026-10-19',amount}]})[0].state,'unknown');
+ for(const amount of [null,undefined,'',' ',NaN,true])assert.equal(pace({transactions:[{date:'2026-10-19',amount}]})[0].state,'unknown');
+ const refund=pace({transactions:[{date:'2026-10-19',amount:15},{date:'2026-10-19',amount:'-5.00'}]})[0];
+ assert.equal(refund.spent,10);assert.equal(refund.state,'on');
  assert.equal(pace({today:'2026-10-19'})[1].state,'future');
 });
 test('each week resets pace, including Australian daylight-saving week',()=>{

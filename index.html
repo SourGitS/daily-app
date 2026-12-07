@@ -161,7 +161,7 @@
             <div class="notes-label">Session notes</div>
             <textarea class="session-notes-textarea" id="session-note"
               placeholder="How did it feel? Any PRs? Notes for next time..."
-              oninput="S.sessionNote=this.value"></textarea>
+              oninput="S.sessionNote=this.value;saveSetData()"></textarea>
           </div>
           <button id="save-btn" onclick="saveSession()">Save session</button>
           <div id="save-msg"></div>
@@ -1558,6 +1558,7 @@
 <script src="js/home-category.js" defer></script>
 <script src="js/training.js" defer></script>
 <script src="js/planner-tasks.js" defer></script>
+<script src="js/habits.js" defer></script>
 <script src="js/journal-planner.js" defer></script>
 <script src="js/shared-add.js" defer></script>
 <script src="js/tv-navigation.js" defer></script>

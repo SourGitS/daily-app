@@ -13,7 +13,7 @@ function device(cloud=new Cloud(),disk=new Store()){
   Object.defineProperties(disk,{length:{get:()=>disk.data.size,configurable:true},key:{value:i=>[...disk.data.keys()][i]??null,configurable:true}});
   Object.assign(c,{document:{getElementById:()=>null},console:{warn(){}},window:{addEventListener(){}},confirm:()=>true,location:{reload(){}},alert:()=>{},navigator:{onLine:true},_cloudWorkoutReady:true});
   vm.runInContext(remote,c);
-  vm.runInContext(['loadTxns','saveTxns','loadLedger','saveLedger','jrnCommitNote','jrnPushOne','jrnMerge','jrnAttachSync','restorePushToCloud'].map(name=>(name==='restorePushToCloud'?'async ':'')+extract(name)).join('\n'),c);
+  vm.runInContext(['loadTxns','saveTxns','loadLedger','saveLedger','jrnMergeRecord','jrnCommitNote','jrnPushOne','jrnMerge','jrnAttachSync','restorePushToCloud'].map(name=>(name==='restorePushToCloud'?'async ':'')+extract(name)).join('\n'),c);
   c.dailyRestoreBusy=false;c.jrnRef=()=>cloud.ref('users/u/notes');
   c.txnData=c.dailyFinanceRecover('transactions',c.loadTxns());c.ledgerData=c.dailyFinanceRecover('ledger',c.loadLedger());
   return c;
@@ -68,6 +68,23 @@ test('legacy note rekey merges records created during conversion',async()=>{
   await settled(cloud);
   assert.deepEqual(Object.values(cloud.get('users/u/notes')).map(r=>r.id).sort(),['a','b']);
   assert.deepEqual(Object.keys(cloud.get('users/u/notes')).sort(),['a','b']);
+});
+test('Journal merges independent title and body edits during offline replay, preserving deletion order',async()=>{
+  const base={id:'entry',updatedAt:10,title:'Old title',body:'Old body'};
+  const title={...base,title:'New title',updatedAt:20,textUpdatedAt:{title:20,body:10}};
+  const body={...base,body:'New body',updatedAt:30,textUpdatedAt:{title:10,body:30}};
+  for(const [first,second] of [[title,body],[body,title]]){
+    const cloud=new Cloud({users:{u:{notes:{entry:base}}}}),c=device(cloud);
+    await c.jrnPushOne(first);
+    await c.jrnPushOne(second);
+    const merged=cloud.get('users/u/notes/entry');
+    assert.equal(merged.title,'New title');assert.equal(merged.body,'New body');
+    assert.deepEqual(merged.textUpdatedAt,{title:20,body:30});
+    assert.deepEqual(json(c.jrnMerge([first],[merged]).localNewer),[]);
+    const deleted={...merged,updatedAt:40,deletedAt:40};
+    await c.jrnPushOne(deleted);await c.jrnPushOne(second);
+    assert.equal(cloud.get('users/u/notes/entry').deletedAt,40);
+  }
 });
 test('malformed sessions prevent ALL local and server writes',async()=>{
   const cloud=new Cloud(),c=device(cloud);let error='';

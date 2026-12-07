@@ -467,7 +467,7 @@
 // v467: explicit TV mode with remote focus navigation and sofa-readable controls.
 // v468: Settings TV mode switch with a device-only remembered choice.
 // v469: Settings keeps the official Daily-family links and honest install/bookmark steps.
-const CACHE_NAME = 'daily-v473';
+const CACHE_NAME = 'daily-v474';
 importScripts('./js/notification-storage.js');
 importScripts('./js/cache-scope.js');
 
@@ -483,6 +483,7 @@ const ASSETS = [
   './css/workout-session.css',
   './css/journal-planner.css',
   './js/planner-tasks.js',
+  './js/habits.js',
   './js/journal-planner.js',
   './css/shared-add.css',
   './js/shared-add.js',
@@ -592,9 +593,16 @@ async function serveAsset(req,key,navigation){
   let cache;
   try{cache=await caches.open(shellCache);}catch{return fetch(req);}
   const refresh=navigation||/\.(html|js|css)$/.test(new URL(key).pathname);
-  if(!refresh){const hit=await cache.match(key);if(hit)return hit;}
+  const cachedFallback=async()=>{
+    try{return await cache.match(key)||(navigation&&await cache.match(index.href));}
+    catch{return null;}
+  };
+  if(!refresh){const hit=await cachedFallback();if(hit)return hit;}
   try{
     const response=await fetch(req,{cache:refresh?'no-cache':'default'});
+    if(response.status===408||response.status===429||response.status>=500){
+      return await cachedFallback()||response;
+    }
     // An app navigation may carry account-specific query parameters. Only
     // cache canonical shell responses. The URL in the address bar stays intact.
     if(response.ok&&response.type!=='opaque'&&!response.redirected&&
@@ -604,7 +612,7 @@ async function serveAsset(req,key,navigation){
     }
     return response;
   }catch(error){
-    const hit=await cache.match(key)||(navigation&&await cache.match(index.href));
+    const hit=await cachedFallback();
     if(hit)return hit;
     throw error;
   }

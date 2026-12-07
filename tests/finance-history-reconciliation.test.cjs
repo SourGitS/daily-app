@@ -75,8 +75,9 @@ test('savings movement excludes deleted, invalid and nonpositive transfers and c
     {date:'2026-11-05',amount:'oops',savingsMove:'contribution'},
     {date:'2026-11-05',amount:-50,savingsMove:'contribution'},
     {date:'2026-11-06',amount:30,savingsMove:'withdrawal'}];
-  const c=fixture({loadAccounts:()=>[],ledgerOf:()=>rows,acctRecordedTransfers:()=>[
-    {id:'movement',ledgerId:'ok',date:'2026-11-04',amount:100,savingsMove:'contribution'}]});
+  const c=fixture({ledgerOf:()=>rows,loadAccounts:()=>[{balanceMovements:[
+    {id:'movement',ledgerId:'ok',date:'2026-11-04',amount:100,savingsMove:'contribution'}]}]});
+  vm.runInContext(fs.readFileSync('js/accounts-tools.js','utf8'),c);
   vm.runInContext(extract('ledgerSavingsMovement'),c);
   assert.deepEqual(JSON.parse(JSON.stringify(c.ledgerSavingsMovement('2026-11-01','2026-11-18'))),
     {contributions:100,withdrawals:30,net:70,transfers:2});

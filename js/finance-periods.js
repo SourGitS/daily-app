@@ -902,7 +902,6 @@ function budCalendarMonthHtml(date){
 function budCalendarReport(hostId,kind,date){
   const host=document.getElementById(hostId);if(!host)return;
   const id=hostId+'-recorded';let el=document.getElementById(id);
-  if(!budPeriodActive()){if(el)el.remove();return;}
   if(!el){el=document.createElement('div');el.id=id;host.prepend(el);}
   const year=typeof budViewedYear==='function'?budViewedYear():Number(getLocalDate().slice(0,4));
   el.innerHTML=kind==='month'?budCalendarMonthHtml(date):budCalendarFactsHtml(year+'-01-01',year===Number(getLocalDate().slice(0,4))?getLocalDate():year+'-12-31',year+' · recorded money');
@@ -911,6 +910,7 @@ function budCalendarReport(hostId,kind,date){
   if(nav)host.insertBefore(nav,el);
   if(!history){
     history=document.createElement('details');history.className='bp-calendar-legacy';
+    history.open=!budPeriodActive();
     history.innerHTML='<summary>Legacy weekly budget history</summary><p class="bp-note">Original weekly allocations and Monday-based grouping, preserved for reference. These figures use a different basis from dated payments above.</p>';
     Array.from(host.children).filter(child=>child!==el&&child!==nav).forEach(child=>history.appendChild(child));
     host.appendChild(history);

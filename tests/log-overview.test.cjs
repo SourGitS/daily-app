@@ -59,7 +59,7 @@ const FNS = ['dateStr', 'localMidnight', 'getLocalDate',
   'lastSessionOf', 'lastWorkingSetsFor', 'exerciseUnit', 'fmtSetAmount', 'fmtLoggedSet',
   'exerciseMetricInfo', 'setMetricValue',
   'poFirstWorkingSet', 'poHistoryFor', 'poShouldIncrease',
-  'logDraftIsMeaningful', 'logSavedToday', 'logLastOfType', 'logSessionSetCount',
+  'logDraftIsMeaningful', 'logSavedToday', 'logLastOfType', 'statsIsWorkingSet', 'logSessionSetCount', 'workoutRevision', 'logRememberSavedWorkout',
   'logTodayBrief', 'logRecentSessions', 'logPlanRowHtml', 'logDraftTouchedSinceSave',
   'logCanContinueSaved', 'logContinueSavedWorkout', 'logHeroHtml'];
 
@@ -311,13 +311,15 @@ function retainedPartial(state) {
     { weight: '60', reps: '8', type: 'working', done: true },
     { weight: '', reps: '', type: 'working', done: false }
   ];
-  return ctx(Object.assign({
+  const c=ctx(Object.assign({
     dayIdx: 0, checked: new Set([0]), setData: rows,
     sessions: [sess({ id: 'retained', date: '2026-09-13', completed: false,
       exercises: [ex('Bench press', 'reps', [
         { weight: 20, reps: 10, type: 'warmup' }, wset(60, 8)
       ])] })]
   }, state || {}));
+  c.logRememberSavedWorkout(c.S.sessions[0]);
+  return c;
 }
 const draftSnapshot = c => JSON.stringify(c.S, (key, value) =>
   value instanceof Set ? [...value] : value);
@@ -538,7 +540,7 @@ test('a retained set or check edit recreates the existing marker and becomes In 
   });
 });
 
-test('saving a continued partial appends a new record and never overwrites the earlier save', () => {
+test('saving a continued partial updates one workout and preserves its duration and effort', () => {
   const c = retainedPartial(); retainedUi(c);
   vm.runInContext(['saveSession', 'clearSetData'].map(extract).join('\n'), c);
   c.loadExerciseLib = () => [];
@@ -551,29 +553,33 @@ test('saving a continued partial appends a new record and never overwrites the e
   c.setTimeout = () => {};
   let persisted = [];
   c.persist = ids => { persisted = [...ids]; return true; };
-  const original = JSON.stringify(c.S.sessions[0]);
+  c.S.sessions[0].effort='moderate';
+  const original=c.S.sessions[0];
+  c.S.workoutBase={id:original.id,date:original.date,signature:c.workoutRevision(original)};
+  c.load=()=>[original];
   c.logContinueSavedWorkout();
   c.S.setData['Bench press'][1].reps = '9';
   c.S.sessionNote = 'Continued after saving';
   c.saveSession();
-  assert.equal(c.S.sessions.length, 2);
-  assert.equal(JSON.stringify(c.S.sessions[0]), original);
-  assert.notEqual(c.S.sessions[1].id, c.S.sessions[0].id);
-  assert.deepEqual(persisted, [c.S.sessions[1].id]);
-  assert.equal(c.S.sessions[1].note, 'Continued after saving');
-  assert.equal(c.S.sessions[1].exercises[0].sets[1].reps, 9);
-  assert.equal(c.S.sessionNote, '');
+  assert.equal(c.S.sessions.length, 1);
+  assert.equal(c.S.sessions[0].id, original.id);
+  assert.equal(c.S.sessions[0].duration, original.duration);
+  assert.equal(c.S.sessions[0].effort, 'moderate');
+  assert.deepEqual(persisted, [original.id]);
+  assert.equal(c.S.sessions[0].note, 'Continued after saving');
+  assert.equal(c.S.sessions[0].exercises[0].sets[1].reps, 9);
+  assert.equal(c.S.sessionNote, 'Continued after saving');
   assert.equal(c.S.sessionStart, null);
   assert.deepEqual([...c.S.sessionAdds], []);
   assert.equal(c.brief().state, 'saved');
-  assert.equal(c.logCanContinueSaved(c.S.sessions[1]), true);
+  assert.equal(c.logCanContinueSaved(c.S.sessions[0]), true);
 });
 
 test('retained eligibility and opening introduce no storage, initialisation or timer write path', () => {
   ['logCanContinueSaved', 'logContinueSavedWorkout'].forEach(n => {
     const fn = body(n).replace(/^\s*\/\/.*$/gm, '');
     [/localStorage/, /lsSave/, /saveSetData/, /clearSetData/, /persist\(/,
-      /initDay\(/, /selectDay\(/, /startWorkout\(/, /S\.[\w]+\s*=(?!=)/]
+      /initDay\(/, /selectDay\(/, /startWorkout\(/]
       .forEach(re => assert.doesNotMatch(fn, re, n + ' must not contain ' + re));
   });
 });

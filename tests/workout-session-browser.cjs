@@ -1,21 +1,17 @@
 // Real controls, isolated sample records and no production connections.
-const {chromium}=require('playwright'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),assert=require('node:assert/strict');
-const root=path.resolve(__dirname,'..'),assets=vm.runInNewContext(fs.readFileSync(path.join(root,'service-worker.js'),'utf8').match(/const ASSETS = (\[[\s\S]*?\]);/)[1]);
-const allowed=new Set(assets.filter(a=>a.startsWith('./')).map(a=>a.slice(2)).concat(['tests/sync-browser.html','tests/sync-browser-fixture.js']));
-const server=http.createServer((req,res)=>{
- const file=decodeURIComponent(req.url.split('?')[0]).slice(1);if(!allowed.has(file)){res.writeHead(404).end();return;}
- fs.readFile(path.join(root,file),(err,data)=>{res.writeHead(err?404:200,{'Content-Type':({'.html':'text/html','.js':'application/javascript','.css':'text/css','.svg':'image/svg+xml'})[path.extname(file)]||'application/octet-stream','Content-Security-Policy':"connect-src 'self'"});res.end(err?'Missing':data);});
-});
+const {chromium}=require('playwright'),path=require('node:path'),fs=require('node:fs'),assert=require('node:assert/strict');
+const {plannerFixture,fixtureURL}=require('./planner-browser-fixture.cjs');
+const root=path.resolve(__dirname,'..');
 const records=()=>JSON.stringify({sessions:S.sessions,swaps:S.swaps,storage:Object.fromEntries(Array.from({length:localStorage.length},(_,i)=>localStorage.key(i)).sort().map(k=>[k,localStorage.getItem(k)]))});
 (async()=>{
- await new Promise(r=>server.listen(0,'127.0.0.1',r));const browser=await chromium.launch({channel:'chrome',headless:true});
+ fs.mkdirSync(path.join(root,'temp-analysis'),{recursive:true});
+ const browser=await chromium.launch({channel:'chrome',headless:true});
  try{
   for(const [width,height] of [[320,700],[390,844],[527,884],[844,390],[1024,768],[1440,900]])for(const theme of ['dark','light']){
    const label=width+'x'+height+' '+theme,context=await browser.newContext({viewport:{width,height},timezoneId:'Australia/Sydney',hasTouch:width<1024,isMobile:width<1024});
-   await context.route('**/*',r=>new URL(r.request().url()).hostname==='127.0.0.1'?r.continue():r.abort());
-   await context.addInitScript(()=>{window.Chart=class{constructor(){this.data={};this.options={};}destroy(){}update(){}};});
+   await plannerFixture()(context);
    const p=await context.newPage(),errors=[];p.on('pageerror',e=>errors.push(e.message));
-   await p.goto('http://127.0.0.1:'+server.address().port+'/tests/sync-browser.html?preview&training&ui=journal&accent=385c72'+(theme==='light'?'&light':'')+'#log');
+   await p.goto(fixtureURL+'?preview&training&ui=journal&accent=385c72'+(theme==='light'?'&light':'')+'#log');
    await p.waitForFunction(()=>typeof _cloudWorkoutReady!=='undefined'&&_cloudWorkoutReady&&document.querySelector('#log-coverage'));
    await p.evaluate(()=>{obDismiss();dailyUpdateDismiss();setView('log');});
    const before=await p.evaluate(records),todaySelection=await p.evaluate(()=>logCoverageMuscle);
@@ -97,5 +93,5 @@ const records=()=>JSON.stringify({sessions:S.sessions,swaps:S.swaps,storage:Obje
    assert.deepEqual(errors,[],label+' application errors');
    console.log('PASS session/history '+label);await context.close();
   }
- }finally{await browser.close();await new Promise(r=>server.close(r));}
+ }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

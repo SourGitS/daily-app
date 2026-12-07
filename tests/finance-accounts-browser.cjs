@@ -118,7 +118,10 @@ const keys=['daily_transactions','daily_ledger','daily_budget','daily_budget_cyc
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
       if(width===390){await page.evaluate(()=>document.getElementById('toast-container').replaceChildren());await page.screenshot({path:path.join(root,'temp-analysis/finance-complete-'+theme+'.png'),fullPage:true});}
       // Export carries exact account and source records, including manual corrections and payment audit.
-      const downloadPromise=page.waitForEvent('download');await page.getByRole('button',{name:'Export Finance',exact:true}).click();const download=await downloadPromise;const exported=JSON.parse(fs.readFileSync(await download.path(),'utf8'));
+      await page.getByRole('button',{name:'Export Finance',exact:true}).click();
+      const exportDialog=page.getByRole('dialog',{name:'Export finance records'});
+      await exportDialog.getByLabel('Period',{exact:true}).selectOption('all');
+      const downloadPromise=page.waitForEvent('download');await exportDialog.getByRole('button',{name:'Download JSON'}).click();const download=await downloadPromise;const exported=JSON.parse(fs.readFileSync(await download.path(),'utf8'));
       assert.equal(exported.records.daily_accounts[0].reconciliations.at(-1).confirmedBalance,1100);assert.deepEqual(exported.records.daily_transactions,JSON.parse(before.daily_transactions));
       if(width===390&&theme==='dark'){
         // A storage quota failure leaves the complete check-in open and both sides unchanged.
