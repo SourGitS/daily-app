@@ -1672,12 +1672,13 @@ function accentTextHex(hex, isDark){
 // Published as CSS variables rather than written into an inline style: the cards then restyle
 // themselves the moment applyAccent() runs, with no re-render to remember to trigger.
 function heroStopsFor(hex){
-  const fallback={from:'#4A4A52',to:'#26262C'};
-  if(!/^#[0-9a-fA-F]{6}$/.test(hex||'')) return fallback;
+  const fallback={from:'#5c5c5c',to:'#333333'};
+  // The former Grey preset is still present in older accounts. Draw that hero
+  // in the current neutral grey without rewriting the saved colour.
+  if(!/^#[0-9a-fA-F]{6}$/.test(hex||'') || hex.toLowerCase()==='#6b7280') return fallback;
   const [hu,s,l]=_hexToHsl(hex);
-  // Achromatic accents (the default #5C5C5C) keep their zero saturation rather than being
-  // invented into a colour.
-  const sat = s<0.08 ? s : Math.min(0.90, Math.max(0.40, s));
+  // Deepen the fill for contrast without boosting a muted tint into a saturated hue.
+  const sat=Math.min(0.90,s);
   let l1=Math.min(0.55, Math.max(0.28, l));
   let from=_hslToHex(hu,sat,l1);
   for(let i=0;i<40 && l1>0.12 && _contrastRatio(from,'#ffffff')<4.2; i++){
@@ -12346,7 +12347,10 @@ function budRenderView(v){
 
 // ── Week navigation ───────────────────────────────────────────────
 function changeWeek(dir){
-  if(typeof budPeriodViewed==='function'&&budPeriodViewed()&&!budLegacyOpen){budSaveDraft();budPeriodNavigate(dir);return;}
+  if(typeof budPeriodViewed==='function'&&budPeriodViewed()&&!budLegacyOpen){
+    if(budSaveDraft()!==false)budPeriodNavigate(dir);
+    return;
+  }
   if(dir>0&&currentWeekIdx>=0) return;
   budSaveDraft();              // flush the viewed week's inputs before the index changes
   budPastEdit=false;          // lock the next week by default (history is read-only unless unlocked)
@@ -16212,7 +16216,7 @@ function budWriteFields(d){
   loadVarCats().forEach(c=>{ const el=document.getElementById('var-'+c.id); if(el) d['var_'+c.id]=el.value||''; });
 }
 function budSaveDraft(){
-  if(typeof budPeriodCardMode==='function'&&budPeriodCardMode()){budPeriodSaveFields(false);return;}
+  if(typeof budPeriodCardMode==='function'&&budPeriodCardMode())return budPeriodSaveFields(false);
   // Current week always auto-persists; a past week persists only while unlocked for editing.
   if(currentWeekIdx !== 0 && !budPastEdit) return;
   const key=weekKey(getMondayOf(currentWeekIdx)); // write to the VIEWED week, not always "this" week
@@ -16233,6 +16237,7 @@ function budSaveDraft(){
 }
 
 function budSaveCurrentWeek(){
+  if(typeof budPeriodCardMode==='function'&&budPeriodCardMode())return budPeriodSaveFields(false);
   const monday=getMondayOf(currentWeekIdx);
   const key=weekKey(monday);
   if(!budgetData[key]) budgetData[key]={};
@@ -16247,7 +16252,10 @@ function budSaveCurrentWeek(){
 }
 
 function budSaveWeekExplicit(){
-  if(typeof budPeriodCardMode==='function'&&budPeriodCardMode()){budPeriodSaveFields(true);renderBudgetTab();acctOfferBudgetTransfer(true);return;}
+  if(typeof budPeriodCardMode==='function'&&budPeriodCardMode()){
+    if(budPeriodSaveFields(true)===false)return;
+    renderBudgetTab();acctOfferBudgetTransfer(true);return;
+  }
   budSaveCurrentWeek();
   acctOfferBudgetTransfer(false);
   const btn=document.getElementById('save-week-btn');
@@ -16306,10 +16314,20 @@ function restoreCardCollapse(){
 // beside it are where the actual history lives.
 // Same canonical readers as before (weekIncome / weekSavedAmt / weekLeftover) and the same
 // row and pill markup, so nothing about what a week's figures mean changed.
+function budOpenHistoryWeek(key){
+  if(!budgetData[key]||budSaveDraft()===false) return;
+  budLegacyOpen=true;
+  budPastEdit=false;
+  currentWeekIdx=Math.round(budDateDays(weekKey(getMondayOf(0)),key)/7);
+  renderBudgetTab();
+  const title=document.getElementById('week-label-main');
+  title.tabIndex=-1; title.focus();
+}
 function renderPrevWeeks(){
   const wrap=document.getElementById('prev-weeks-section'); if(!wrap) return;
-  const curKey=weekKey(getMondayOf(currentWeekIdx));
-  const key=Object.keys(budgetData).filter(k=>k<curKey).sort((a,b)=>b.localeCompare(a))[0];
+  const period=typeof budPeriodViewed==='function'&&!budLegacyOpen?budPeriodViewed():null;
+  const before=period?.start||weekKey(getMondayOf(currentWeekIdx));
+  const key=Object.keys(budgetData).filter(k=>budDateValid(k)&&localMidnight(k).getDay()===1&&budDateAdd(k,6)<before).sort().at(-1);
   if(!key){
     // .is-empty, never .empty — that one is a live bare class in workout.css and would
     // centre this line inside 48px of padding.
@@ -16320,16 +16338,14 @@ function renderPrevWeeks(){
   const inc=weekIncome(d);
   const saved=weekSavedAmt(d);
   const left=inc>0?weekLeftover(d):null;
-  const mon=new Date(key+'T12:00:00');
-  const fri=new Date(mon); fri.setDate(mon.getDate()+4);
-  const lbl=mon.toLocaleDateString('en-AU',{day:'numeric',month:'short'})+' – '+fri.toLocaleDateString('en-AU',{day:'numeric',month:'short'});
+  const lbl=fmtWeekLabel(localMidnight(key));
   let pills='';
   if(inc>0) pills+='<span class="prev-pill in">$'+inc.toFixed(0)+' in</span>';
   pills+='<span class="prev-pill saved">$'+saved.toFixed(0)+' saved</span>';
   if(left!==null) pills+='<span class="prev-pill '+(left>=0?'left':'over')+'">'+(left>=0?'+':'-')+'$'+Math.abs(left).toFixed(0)+'</span>';
-  wrap.innerHTML='<div class="bud-hist-lbl">Most recent week</div>'+
-    '<div class="prev-week-row"><div class="prev-week-date">'+lbl+'</div>'+
-      '<div class="prev-week-pills">'+pills+'</div></div>';
+  wrap.innerHTML='<div class="bud-hist-lbl">Most recent weekly record</div>'+
+    '<button type="button" class="prev-week-row" style="width:100%;min-height:44px;background:transparent;border:0;color:inherit;font:inherit;text-align:start" data-week="'+key+'" onclick="budOpenHistoryWeek(this.dataset.week)">'+
+      '<span class="prev-week-date">'+lbl+'</span><span class="prev-week-pills">'+pills+'</span></button>';
 }
 
 let _monthSpendSelected='';

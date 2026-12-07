@@ -105,7 +105,7 @@ function budCyclesLoad(){
   }
   return store;
 }
-function budCyclesSave(v){lsSave('daily_budget_cycles',v,'budgetCycles');}
+function budCyclesSave(v){return lsSave('daily_budget_cycles',v,'budgetCycles');}
 function budPeriodScheduleSignature(store){return JSON.stringify([store.config,store.transition||null,store.history||[]]);}
 function budPeriodActive(){return !!budPeriodCurrent();}
 function budPeriodCurrent(){return budPeriodRangeForStore(budCyclesLoad(),getLocalDate(),0);}
@@ -256,6 +256,35 @@ function budPeriodDialog(title,html){
   if(!d.open)d.showModal();return d;
 }
 function budPeriodError(message){document.getElementById('bp-error').textContent=message;}
+// A native calendar opens on its input value. Show an equivalent upcoming
+// occurrence while retaining the saved anchor if its cadence is unchanged.
+function budSchedulePickerDate(anchor,frequency,today){
+  if(!budDateValid(anchor)||anchor>=today)return anchor;
+  if(frequency==='weekly'||frequency==='fortnightly'){
+    const period=budPeriodRange({anchor,frequency},today,0);
+    return period.start===today?today:budDateAdd(period.end,1);
+  }
+  if(frequency==='monthly'||frequency==='semimonthly'){
+    // Keep the designated day (including a 29th–31st), not a shorter month's
+    // fallback or, for twice-monthly pay, the separately editable second day.
+    for(let offset=0;offset<=2;offset++){
+      const month=budDateMonth(today.slice(0,7)+'-01',offset);
+      const candidate=month.slice(0,8)+anchor.slice(8);
+      if(candidate>=today&&budDateValid(candidate))return candidate;
+    }
+  }
+  return anchor;
+}
+function budScheduleDateCaption(value){
+  if(!budDateValid(value))return '';
+  return new Date(value+'T12:00:00Z').toLocaleDateString('en-AU',{
+    weekday:'long',day:'numeric',month:'long',year:'numeric',timeZone:'UTC'
+  });
+}
+function budScheduleDateInput(input){
+  const caption=document.getElementById(input.getAttribute('aria-describedby'));
+  if(caption)caption.textContent=budScheduleDateCaption(input.value);
+}
 function budIncomeMode(c){return c.payMode||((Number(c.payAmount)>0&&!getHourlyRate(c.id))?'fixed':'variable');}
 function budIncomePeriodConfig(c){
   const frequency=incomePayCycle(c);
@@ -277,17 +306,17 @@ function budIncomeManage(){
 }
 function budIncomeEdit(id){
   const cats=loadIncCats(),c=cats.find(x=>x.id===id)||{id:genCatId('inc'),name:'',payCycle:'fortnightly',payMode:'fixed'};
-  const baseline=JSON.stringify(cats),store=budCyclesLoad(),activeConfig=budPeriodConfigAt(store,getLocalDate())||store.config,cycleBaseline=budPeriodScheduleSignature(store),savedRate=getHourlyRate(c.id);
-  const date=c.payDate||(incomeNextPay(c)?dateStr(incomeNextPay(c)):'');
+  const baseline=JSON.stringify(cats),owner=budPlanOwner(),today=getLocalDate(),store=budCyclesLoad(),intendedConfig=store.transition?.config||budPeriodConfigAt(store,today),cycleBaseline=budPeriodScheduleSignature(store),savedRate=getHourlyRate(c.id);
+  const date=budSchedulePickerDate(c.payDate,incomePayCycle(c),getLocalDate())||(incomeNextPay(c)?dateStr(incomeNextPay(c)):'');
   const d=budPeriodDialog(id?'Edit income source':'Add income source',
     '<label>Source name<input name="name" maxlength="80" required placeholder="e.g. My salary" value="'+escAttr(c.name)+'"></label>'+
     '<label>Payment amount<select name="mode" onchange="budIncomeFields()"><option value="fixed"'+(budIncomeMode(c)==='fixed'?' selected':'')+'>Same amount each payday</option><option value="variable"'+(budIncomeMode(c)==='variable'?' selected':'')+'>Amount varies</option></select></label>'+
     '<label id="bi-fixed">Usual take-home pay<input name="amount" type="number" inputmode="decimal" min="0.01" step="0.01" value="'+(Number(c.payAmount)>0?Number(c.payAmount):'')+'" placeholder="0.00"><small>Prefilled when you record a payment. You can change it before saving.</small></label>'+
     '<label>How often are you paid?<select name="cycle" onchange="budIncomeFields()">'+INC_PAY_CYCLES.map(x=>'<option value="'+x.id+'"'+(x.id===incomePayCycle(c)?' selected':'')+'>'+x.label+'</option>').join('')+'</select></label>'+
-    '<label id="bi-date">A payday in your schedule<input name="payDate" type="date" value="'+escAttr(date)+'"><small>Your next payday, or a previous payday you know.</small></label>'+
+    '<label id="bi-date">A payday in your schedule<input name="payDate" type="date" value="'+escAttr(date)+'" aria-describedby="bi-payday-caption" oninput="budScheduleDateInput(this)"><small id="bi-payday-caption">'+escText(budScheduleDateCaption(date))+'</small></label>'+
     '<label id="bi-second">Second payday of the month<input name="secondDay" type="number" min="1" max="31" value="'+(Number(c.paySecondDay)||'')+'"><small>For example, the 15th and the last day (31).</small></label>'+
     '<details id="bi-variable"><summary>Optional hourly estimate</summary><label>Hourly rate<input name="rate" type="number" inputmode="decimal" min="0" step="0.01" value="'+(getHourlyRate(c.id)||'')+'"><small>Hours × rate is only an estimate. Check the actual take-home amount when recording pay.</small></label></details>'+
-    '<label class="bi-follow"><input name="follow" type="checkbox"'+(!activeConfig||activeConfig.sourceId===c.id?' checked':'')+'> <span>Follow this payday for my budget<small>A changed payday starts safely after the current budget ends. Other income can keep its own schedule.</small></span></label>');
+    '<label class="bi-follow"><input name="follow" type="checkbox"'+(!intendedConfig||intendedConfig.sourceId===c.id?' checked':'')+'> <span>Follow this payday for my budget<small>A changed payday starts safely after the current budget ends. Other income can keep its own schedule.</small></span></label>');
   budIncomeFields();
   d.querySelector('.bp-actions button[type="submit"]').textContent='Save income source';
   if(id){
@@ -297,18 +326,22 @@ function budIncomeEdit(id){
   document.getElementById('bp-form').onsubmit=e=>{
     e.preventDefault();
     const latest=budCyclesLoad();
-    if(JSON.stringify(loadIncCats())!==baseline||budPeriodScheduleSignature(latest)!==cycleBaseline||getHourlyRate(c.id)!==savedRate){budPeriodError('Income settings changed elsewhere. Close and reopen this form to use the latest settings.');return;}
+    if(budPlanOwner()!==owner||getLocalDate()!==today||JSON.stringify(loadIncCats())!==baseline||budPeriodScheduleSignature(latest)!==cycleBaseline||getHourlyRate(c.id)!==savedRate){budPeriodError('Income settings changed elsewhere. Close and reopen this form to use the latest settings.');return;}
     const f=new FormData(e.target),mode=f.get('mode'),cycle=f.get('cycle'),amount=Number(f.get('amount'));
     if(!String(f.get('name')).trim()||(mode==='fixed'&&!(Number.isFinite(amount)&&amount>0))){budPeriodError('Enter a name and a positive take-home amount for fixed pay.');return;}
-    const next={...c,name:String(f.get('name')).trim(),payMode:mode,payCycle:cycle,payDate:f.get('payDate'),paySecondDay:f.get('secondDay')};
+    const payDate=c.payDate&&cycle===incomePayCycle(c)&&f.get('payDate')===date?c.payDate:f.get('payDate');
+    const next={...c,name:String(f.get('name')).trim(),payMode:mode,payCycle:cycle,payDate,paySecondDay:f.get('secondDay')};
     next.payAmount=mode==='fixed'?budMoneyRound(amount):'';
     if(cycle!=='irregular'&&!budDateValid(next.payDate)){budPeriodError('Choose a payday to anchor this schedule.');return;}
     const config=budIncomePeriodConfig(next),follow=f.has('follow');
     if(cycle==='semimonthly'&&!config){budPeriodError('Choose two different calendar days for twice-monthly pay.');return;}
     if(follow&&!config){budPeriodError('A regular payday is needed to follow this income. Untick Follow this payday to keep your current budget dates.');return;}
-    const previous=budPeriodRangeForStore(latest,getLocalDate(),0);
+    const previous=budPeriodRangeForStore(budPeriodSetupStore(latest),getLocalDate(),0);
     let nextStore=null;
-    if(follow||activeConfig?.sourceId===c.id){
+    const alreadyLinked=intendedConfig?.sourceId===c.id;
+    const paydayChanged=incomePayCycle(c)!==cycle||c.payDate!==payDate||
+      (cycle==='semimonthly'&&Number(c.paySecondDay)!==Number(next.paySecondDay));
+    if(follow?(!alreadyLinked||paydayChanged):alreadyLinked){
       nextStore={...latest,periods:{...latest.periods}};
       if(follow&&previous){
         const plan=budPeriodTransitionPlan(latest,config,getLocalDate(),'next');
@@ -316,18 +349,30 @@ function budIncomeEdit(id){
         nextStore=budPeriodApplyTransition(nextStore,plan,'retarget');
       }else if(follow){nextStore.config=config;delete nextStore.transition;}
       else{
-        if(nextStore.transition?.config?.sourceId===c.id)delete nextStore.transition.config.sourceId;
-        if(nextStore.config?.sourceId===c.id)delete nextStore.config.sourceId;
-        const active=budPeriodSchedules(nextStore).filter(t=>t.effectiveFrom<=getLocalDate()).at(-1);
-        if(nextStore.history?.includes(active)&&active.config.sourceId===c.id){
-          const manual={...active.config};delete manual.sourceId;
-          nextStore.history=nextStore.history.map(t=>t===active?{...t,config:manual}:t);
+        const {sourceId,...manual}=intendedConfig;
+        if(nextStore.transition)nextStore.transition={...nextStore.transition,config:manual};
+        else{
+          const active=budPeriodSchedules(nextStore).filter(t=>t.effectiveFrom<=today).at(-1);
+          if(active)nextStore.history=nextStore.history.map(t=>t===active?{...t,config:manual}:t);
+          else nextStore.config=manual;
         }
       }
     }
-    saveIncCats(id?cats.map(x=>x.id===id?next:x):[...cats,next]);
-    if(mode==='variable'){setHourlyRate(c.id,f.get('rate'));localStorage.setItem('daily_budget_defaults',JSON.stringify(budDefaults));syncBudDefaultsToFirebase();}
-    if(nextStore){budCyclesSave(nextStore);budPeriodOffset=0;budPeriodSelected='';}
+    const previousDefaults=mode==='variable'?budDefaults:null;
+    try{
+      dailyAtomicLocalChange(()=>{
+        if(saveIncCats(id?cats.map(x=>x.id===id?next:x):[...cats,next])===false)throw Error('source');
+        if(nextStore&&budCyclesSave(nextStore)===false)throw Error('schedule');
+        if(mode==='variable'){
+          budDefaults={...previousDefaults,hourlyRates:{...previousDefaults.hourlyRates}};
+          setHourlyRate(c.id,f.get('rate'));localStorage.setItem('daily_budget_defaults',JSON.stringify(budDefaults));syncBudDefaultsToFirebase();
+        }
+      });
+    }catch(error){
+      if(previousDefaults)budDefaults=previousDefaults;
+      budPeriodError('Could not save these income settings on this device. Your choices are still here.');return;
+    }
+    if(nextStore){budPeriodOffset=0;budPeriodSelected='';}
     renderBudgetConfig();budPeriodRefresh();budIncomeManage();showToast('Income source saved');
   };
 }
@@ -408,11 +453,15 @@ function budIncomeEstimate(){
   if(!(rate>0&&hours>0)){out.textContent='Add an hourly rate in Income & paydays and enter your hours.';return;}
   f.elements.amount.value=budMoneyRound(rate*hours);out.textContent='Estimate applied. Check deductions and confirm your actual take-home pay.';
 }
-function budPeriodTransitionRolloverIds(store,old){
-  if(!old)return [];
-  return Object.entries(store?.periods||{}).filter(([id,r])=>r?.rollover&&(id===old.id||r.rollover.to===old.id)).map(([id])=>id);
+// Before explicit periods existed the Budget page used Monday-Sunday weeks. Retain
+// that history on a first switch; a brand-new budget can start directly on payday.
+function budPeriodSetupStore(store){
+  if(store.config||typeof budgetData==='undefined')return store;
+  const week=Object.keys(budgetData||{}).find(key=>budDateValid(key)&&localMidnight(key).getDay()===1);
+  return week?{...store,config:{frequency:'weekly',anchor:week}}:store;
 }
 function budPeriodTransitionPlan(store,config,today,mode='next'){
+  store=budPeriodBeforePending(budPeriodSetupStore(store),today);
   const old=budPeriodRangeForStore(store,today,0);if(!old)return null;
   let first,special,effectiveFrom,closedEnd='';
   if(mode==='now'){
@@ -426,17 +475,23 @@ function budPeriodTransitionPlan(store,config,today,mode='next'){
     effectiveFrom=special?special.start:first.start;
   }
   const destination=special||first;
-  return {mode,config,old,first,special,effectiveFrom,destination,closedEnd,today,
-    rolloverIds:budPeriodTransitionRolloverIds(store,old)};
+  // Money rolled into a week stays there while that week is still part of the
+  // schedule. Only redirect an incoming link if today replaces the entire week.
+  const wholePeriodReplaced=mode==='now'&&!closedEnd;
+  const rolloverIds=Object.entries(store.periods||{}).filter(([id,r])=>
+    r?.rollover&&destination.id!==old.id&&r.rollover.to!==destination.id&&
+    (id===old.id||(wholePeriodReplaced&&r.rollover.to===old.id))).map(([id])=>id);
+  return {mode,config,old,first,special,effectiveFrom,destination,closedEnd,today,rolloverIds};
 }
 function budPeriodApplyTransition(store,plan,rolloverAction='retarget'){
+  store=budPeriodBeforePending(budPeriodSetupStore(store),plan.today);
   const next={...store,periods:{...(store.periods||{})}},now=Date.now(),old=plan.old,sourceExisted=!!store.periods?.[old.id],rolloverBefore={};
   // A later edit adds a dated era; it cannot rewrite the schedules used by earlier days.
   // Keep the original config and archives untouched. Nothing is migrated merely on read.
   if(store.transition&&plan.today>=store.transition.effectiveFrom){
     next.history=[...(Array.isArray(store.history)?store.history:[]),store.transition];
   }
-  const oldRecord={...(next.periods[old.id]||{}),start:old.start,end:old.end};
+  const oldRecord={start:old.start,end:old.end,...next.periods[old.id]};
   if(plan.closedEnd)oldRecord.closedEnd=plan.closedEnd;
   oldRecord.transitionedAt=now;next.periods[old.id]=oldRecord;
   if(plan.special&&!next.periods[plan.special.id])next.periods[plan.special.id]={start:plan.special.start,end:plan.special.end,transitionPeriod:true,updatedAt:now};
@@ -454,31 +509,43 @@ function budPeriodApplyTransition(store,plan,rolloverAction='retarget'){
 }
 function budPeriodSetupCandidate(){
   const f=document.getElementById('bp-form'),source=activeCats(loadIncCats()).find(c=>c.id===f.elements.source.value);
-  return source?budIncomePeriodConfig(source):{frequency:f.elements.frequency.value,anchor:f.elements.anchor.value,
+  const field=f.elements.anchor,frequency=f.elements.frequency.value;
+  const anchor=frequency===field.dataset.frequency&&field.value===field.defaultValue?field.dataset.anchor:field.value;
+  return source?budIncomePeriodConfig(source):{frequency,anchor,
     end:f.elements.end.value,secondDay:f.elements.secondDay.value};
+}
+function budPeriodPreviewKey(plan,store){
+  return JSON.stringify([plan.config,plan.old.id,plan.destination.id,plan.rolloverIds.map(id=>[id,store.periods[id]?.rollover])]);
 }
 function budPeriodSetupPreview(){
   const f=document.getElementById('bp-form'),box=document.getElementById('bp-transition-preview');if(!f||!box)return;
-  const config=budPeriodSetupCandidate(),mode=f.elements.transitionMode?.value||'next',plan=budPeriodTransitionPlan(budCyclesLoad(),config,getLocalDate(),mode);
+  const store=budCyclesLoad(),config=budPeriodSetupCandidate(),mode=f.elements.transitionMode?.value||'next',plan=budPeriodTransitionPlan(store,config,getLocalDate(),mode);
+  box.dataset.change=plan?budPeriodPreviewKey(plan,store):'';
   if(!plan){box.innerHTML='<p class="bp-warning">Choose valid budget dates to preview this change.</p>';return;}
   const current=budPeriodLabel(plan.old),destination=budPeriodLabel(plan.destination);
   let copy='<h3 class="bp-preview-title">Change preview</h3><dl class="bp-preview-dates"><div><dt>Current budget</dt><dd>'+escText(current)+'</dd><small>'+(mode==='next'?'Kept unchanged':plan.closedEnd?'Ends '+escText(fmtDate(plan.closedEnd)):'New dates apply from today')+'</small></div><div><dt>'+(mode==='now'?'Starts today':'Next budget')+'</dt><dd>'+escText(destination)+'</dd><small>Starts '+escText(fmtDate(plan.effectiveFrom))+'</small></div></dl>';
   if(plan.special)copy+='<p class="bp-note">The first budget is '+plan.special.days+' days to line up the new dates.'+(config.frequency==='custom'?'':' Regular periods begin '+escText(fmtDate(mode==='now'?budDateAdd(plan.first.end,1):plan.first.start))+'.')+'</p>';
-  copy+='<p class="bp-note">Past transactions keep their recorded dates. Previous allocations and notes stay in Saved period plans.</p>';
+  copy+='<p class="bp-note">Past transactions keep their recorded dates. Previous plans and notes remain in Saved period plans or Weekly history.</p>';
   if(plan.rolloverIds.length)copy+='<label>Existing rollover'+(plan.rolloverIds.length>1?'s':'')+'<select name="rolloverAction"><option value="retarget">Carry into '+escText(destination)+'</option><option value="remove">Remove the saved rollover</option></select><small>This changes the budget allocation only; it does not move money between accounts.</small></label>';
   box.innerHTML=copy;
 }
-function budPeriodCancelTransition(){
-  const store=budCyclesLoad();if(!store.transition||getLocalDate()>=store.transition.effectiveFrom)return;
-  const t=store.transition,periods={...store.periods};
+// Undo a pending change before replacing it, using the same rules as cancellation.
+function budPeriodBeforePending(store,today){
+  if(!store.transition||today>=store.transition.effectiveFrom)return store;
+  const {transition:t,...base}=store,periods={...store.periods};
   Object.entries(t.rolloverBefore||{}).forEach(([id,before])=>{
     const record=periods[id];if(!record)return;
     const unchanged=t.rolloverAction==='remove'?!record.rollover:record.rollover?.to===t.destinationId;
-    if(unchanged)periods[id]={...record,rollover:{...before},updatedAt:Date.now()};
+    if(unchanged)periods[id]={...record,rollover:{...before,...record.rollover,to:before.to},updatedAt:Date.now()};
   });
   if(t.special){const id=t.special.start+'_'+t.special.end,r=periods[id],keys=Object.keys(r||{}).filter(k=>!['start','end','transitionPeriod','updatedAt'].includes(k));if(r?.transitionPeriod&&!keys.length)delete periods[id];}
   const source=periods[t.sourcePeriodId];
   if(source?.transitionedAt===t.updatedAt){const {transitionedAt,...rest}=source;if(!t.sourceExisted&&Object.keys(rest).every(k=>['start','end'].includes(k)))delete periods[t.sourcePeriodId];else periods[t.sourcePeriodId]=rest;}
+  return {...base,periods};
+}
+function budPeriodCancelTransition(){
+  const current=budCyclesLoad(),store=budPeriodBeforePending(current,getLocalDate());
+  if(store===current)return;
   // Cancelling restores the old dates. A source edited while scheduling the switch
   // may now describe a different payday, so keep those dates as a manual schedule.
   if(store.config?.sourceId){
@@ -488,20 +555,22 @@ function budPeriodCancelTransition(){
       store.config={...store.config};delete store.config.sourceId;
     }
   }
-  store.periods=periods;delete store.transition;budCyclesSave(store);budPeriodOffset=0;budPeriodSelected='';
+  if(budCyclesSave(store)===false){budPeriodError('Could not cancel the scheduled change on this device. Try again.');return;}
+  budPeriodOffset=0;budPeriodSelected='';
   document.getElementById('bud-period-dialog')?.close();budPeriodRefresh();showToast('Scheduled budget change cancelled');
 }
 function budPeriodSetup(){
-  const store=budCyclesLoad(),today=getLocalDate(),current=budPeriodRangeForStore(store,today,0);
+  const store=budCyclesLoad(),today=getLocalDate(),owner=budPlanOwner(),current=budPeriodRangeForStore(budPeriodSetupStore(store),today,0);
   const config=(store.transition?.config||budPeriodConfigAt(store,today)||{}),baseline=budPeriodScheduleSignature(store);
   const sources=activeCats(loadIncCats()).filter(c=>budIncomePeriodConfig(c));
   const main=sources[0];
   const frequency=config.frequency||main?.payCycle||'weekly',anchor=config.anchor||main?.payDate||dateStr(getMondayOf(0));
+  const pickerDate=budSchedulePickerDate(anchor,frequency,today);
   const frequencyLabels={weekly:'Weekly (7 days)',fortnightly:'Every 2 weeks (14 days)',monthly:'Monthly',semimonthly:'Twice a month',custom:'Custom date range'};
   const d=budPeriodDialog('Choose your budget period','<p class="bp-intro">Choose the dates your budget covers and when the change takes effect.</p>'+
     '<label>Budget dates<select name="source" aria-describedby="bp-source-help" onchange="budPeriodSetupFields()"><option value="">Set my own schedule</option>'+sources.map(c=>'<option value="'+escAttr(c.id)+'"'+((config.sourceId===c.id||!store.config&&main===c)?' selected':'')+'>Follow '+escText(catLabel(c))+' paydays</option>').join('')+'</select><small id="bp-source-help"></small></label><div id="bp-custom-dates">'+
     '<label>Budget frequency<select name="frequency" aria-describedby="bp-frequency-help" onchange="budPeriodSetupFields()">'+BUD_PERIOD_FREQUENCIES.map(([id])=>'<option value="'+id+'"'+(frequency===id?' selected':'')+'>'+frequencyLabels[id]+'</option>').join('')+'</select><small id="bp-frequency-help"></small></label>'+
-    '<label>Schedule start date<input type="date" name="anchor" required value="'+escAttr(anchor)+'" onchange="budPeriodSetupPreview()"><small>A date this schedule is based on. Choose below when to switch your current budget.</small></label>'+
+    '<label>Schedule start date<input type="date" name="anchor" required value="'+escAttr(pickerDate)+'" data-anchor="'+escAttr(anchor)+'" data-frequency="'+escAttr(frequency)+'" aria-describedby="bp-anchor-caption" oninput="budScheduleDateInput(this)" onchange="budPeriodSetupPreview()"><small id="bp-anchor-caption">'+escText(budScheduleDateCaption(pickerDate))+'</small></label>'+
     '<label id="bp-second-day">Second day of the month<input type="number" name="secondDay" min="1" max="31" placeholder="e.g. 15" value="'+(Number(config.secondDay)||'')+'" onchange="budPeriodSetupPreview()"><small>Use a different day from the schedule start date.</small></label>'+
     '<label id="bp-end-date">Budget end date<input type="date" name="end" value="'+escAttr(config.end||'')+'" onchange="budPeriodSetupPreview()"><small>Both the start and end date count toward this budget.</small></label></div>'+
     (current?'<fieldset class="bp-transition-choices"><legend>When should the new dates start?</legend><label class="bp-choice"><input type="radio" name="transitionMode" value="next" checked onchange="budPeriodSetupPreview()"><span><strong>After this budget ends</strong><small class="bp-choice-badge">Recommended</small><small>Keep the current period unchanged, then switch to the new schedule.</small></span></label><label class="bp-choice"><input type="radio" name="transitionMode" value="now" onchange="budPeriodSetupPreview()"><span><strong>Start today</strong><small>Use the new dates now. Earlier transactions keep their recorded dates.</small></span></label></fieldset><div id="bp-transition-preview" aria-live="polite"></div>':'')+
@@ -510,20 +579,27 @@ function budPeriodSetup(){
   d.querySelector('button[type="submit"]').textContent='Save budget dates';
   budPeriodSetupFields();
   document.getElementById('bp-form').onsubmit=e=>{
-    e.preventDefault();const f=new FormData(e.target),source=activeCats(loadIncCats()).find(c=>c.id===f.get('source'));
+    e.preventDefault();const f=new FormData(e.target);
     let latest=budCyclesLoad();
-    if(budPeriodScheduleSignature(latest)!==baseline){budPeriodError('Budget dates changed elsewhere. Close and reopen to use the latest schedule.');return;}
-    const next=source?budIncomePeriodConfig(source):{frequency:f.get('frequency'),anchor:f.get('anchor'),end:f.get('end'),secondDay:f.get('secondDay')};
+    if(budPlanOwner()!==owner||getLocalDate()!==today||budPeriodScheduleSignature(latest)!==baseline){budPeriodError('Budget dates changed elsewhere. Close and reopen to use the latest schedule.');return;}
+    const next=budPeriodSetupCandidate(),sourceId=f.get('source');
+    if(sourceId&&(!next||next.sourceId!==sourceId||JSON.stringify(next)!==JSON.stringify(budIncomePeriodConfig(sources.find(c=>c.id===sourceId)||{})))){
+      budPeriodError('That payday changed. Close and reopen to review its current dates.');return;
+    }
     if(!budPeriodRange(next,today,0)){budPeriodError(next?.frequency==='semimonthly'?'Choose two different days of the month, from 1 to 31.':next?.frequency==='custom'?'Choose a valid start and end date covering 1–366 days.':'Choose a valid schedule start date.');return;}
-    const previous=budPeriodRangeForStore(latest,today,0);
+    const previous=budPeriodRangeForStore(budPeriodSetupStore(latest),today,0);
     if(!previous){latest.config=next;delete latest.transition;}
     else{
       const mode=f.get('transitionMode')||'next',plan=budPeriodTransitionPlan(latest,next,today,mode);
       if(!plan){budPeriodError('These dates cannot form a safe transition. Check the starting date and try again.');return;}
-      const base={...latest,periods:{...latest.periods}};
-      latest=budPeriodApplyTransition(base,plan,f.get('rolloverAction')||'retarget');
+      const preview=document.getElementById('bp-transition-preview');
+      if(preview?.dataset.change!==budPeriodPreviewKey(plan,latest)){
+        budPeriodSetupPreview();budPeriodError('The budget or rollover changed. Review the updated preview before saving.');return;
+      }
+      latest=budPeriodApplyTransition(latest,plan,f.get('rolloverAction')||'retarget');
     }
-    budCyclesSave(latest);budPeriodOffset=0;budPeriodSelected='';budLegacyOpen=false;
+    if(budCyclesSave(latest)===false){budPeriodError('Could not save these budget dates on this device. Your choices are still here.');return;}
+    budPeriodOffset=0;budPeriodSelected='';budLegacyOpen=false;
     document.getElementById('bud-period-dialog').close();setView('budget');setBudgetView('week');budPeriodRefresh();
   };
 }
@@ -947,10 +1023,24 @@ function budPeriodPaintMoney(m){
 
 // Keep the existing card shells, column order, disclosures and expense editor. Only
 // the rows whose dates span several weeks need a period-aware reader/editor.
+function budPeriodHeading(period,store){
+  const config=budPeriodConfigAt(store,period.start);
+  const full=budPeriodRange(config,period.start,0);
+  if(full?.start===period.start&&full.end===period.end){
+    const labels={weekly:'Weekly budget',fortnightly:'Fortnightly budget',monthly:'Monthly budget',semimonthly:'Twice-monthly budget',custom:'Custom budget'};
+    return labels[config.frequency]||'Budget period';
+  }
+  return period.days+'-day budget';
+}
 function budPeriodRenderCards(){
   const p=budPeriodViewed(),m=budPeriodMoney(p),r=m.record;
   const put=(id,text)=>{const el=document.getElementById(id);if(el)el.textContent=text;};
-  put('week-label-main','Budget period');put('week-label-sub',budPeriodLabel(p));put('bud-compact-week',budPeriodLabel(p));
+  put('week-label-main',budPeriodHeading(p,budCyclesLoad()));
+  const dateOptions={weekday:'short',day:'numeric',month:'short'};
+  if(p.start.slice(0,4)!==getLocalDate().slice(0,4)||p.start.slice(0,4)!==p.end.slice(0,4))dateOptions.year='numeric';
+  const bounds=p.start===p.end?[p.start]:[p.start,p.end];
+  const dates=bounds.map(date=>localMidnight(date).toLocaleDateString('en-AU',dateOptions)).join(' – ');
+  put('week-label-sub',dates);put('bud-compact-week',budPeriodLabel(p));
   document.getElementById('week-next-btn').style.opacity='1';document.getElementById('bud-compact-next').style.opacity='1';
   document.getElementById('week-edit-btn').style.display='none';
   document.getElementById('bud-hero-act').innerHTML='<button class="bud-hero-add" onclick="openTxnModal({date:getLocalDate()})"><span class="bud-hero-add-plus">+</span>Add expense</button>';
@@ -989,7 +1079,11 @@ function budPeriodSaveFields(finish){
   const savingChanged=Number(next.savings||0)!==Number(old.savings||0);
   if((next.notes||'')===(old.notes||'')&&(next.goal??null)===(old.goal??null)&&!reservesChanged&&!savingChanged&&!!next.finished===!!old.finished)return;
   if(reservesChanged||savingChanged)next.allocationsReviewed=true;
-  next.updatedAt=Date.now();store.periods[p.id]=next;budCyclesSave(store);
+  next.updatedAt=Date.now();store.periods[p.id]=next;
+  if(budCyclesSave(store)===false){
+    showToast('Budget edits could not be saved on this device. Try again.');
+    return false;
+  }
 }
 function budPeriodFixedRows(m){
   const rows=activeCats(loadFixCats()).map(c=>{const amount=Number(m.record.reserves?.[c.id])||0;return '<div class="bud-row bud-cat-row">'+budCatNameHtml('fix',c,true,false)+

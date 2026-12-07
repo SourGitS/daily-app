@@ -2337,7 +2337,7 @@ button.aih-row{cursor:pointer}
 /* The deeper hero stop clears 4.5:1 for these small labels, including red/green custom
    accents whose lighter stop is tuned only to 4.2:1. The white chip stays distinct. */
 .fo-chooser .fo-categories button{border-color:rgba(255,255,255,.4);background:rgba(0,0,0,.18);color:#fff}
-.fo-chooser .fo-categories button.active{background:#fff;border-color:#fff;color:var(--accent-hero-2,#26262C);
+.fo-chooser .fo-categories button.active{background:#fff;border-color:#fff;color:var(--accent-hero-2);
   font-weight:800;text-shadow:none}
 .fo-limits{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .fo-limits label{display:flex;flex-direction:column;justify-content:flex-end;gap:6px;min-width:0;color:var(--text-2);font-size:11px;font-weight:700;line-height:1.4}

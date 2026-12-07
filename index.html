@@ -245,19 +245,19 @@
              cards scroll, so changing week doesn't mean scrolling back to the top. The hero
              keeps the same controls and remains the only one in portrait. -->
         <div class="bud-compact-nav" id="bud-compact-nav">
-          <button type="button" onclick="changeWeek(-1)" aria-label="Previous week">&#8249;</button>
+          <button type="button" onclick="changeWeek(-1)" aria-label="Previous budget period">&#8249;</button>
           <span class="bud-compact-week" id="bud-compact-week">&mdash;</span>
-          <button type="button" onclick="changeWeek(1)" id="bud-compact-next" aria-label="Next week">&#8250;</button>
+          <button type="button" onclick="changeWeek(1)" id="bud-compact-next" aria-label="Next budget period">&#8250;</button>
         </div>
         <div id="budget-hero-card" style="background:linear-gradient(150deg, var(--accent-hero), var(--accent-hero-2));border-radius:var(--radius-hero);padding:20px 20px 16px;margin-bottom:16px;box-shadow:0 16px 40px rgba(var(--accent-rgb),.3)">
           <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px">
-            <button onclick="changeWeek(-1)" style="width:32px;height:32px;border-radius:50%;background:rgba(255,255,255,.2);border:none;color:#fff;font-size:20px;display:flex;align-items:center;justify-content:center;cursor:pointer">&#8249;</button>
+            <button onclick="changeWeek(-1)" style="width:32px;height:32px;border-radius:50%;background:rgba(255,255,255,.2);border:none;color:#fff;font-size:20px;display:flex;align-items:center;justify-content:center;cursor:pointer" aria-label="Previous budget period">&#8249;</button>
             <div style="text-align:center">
               <div style="font-size:11px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:rgba(255,255,255,.7)" id="week-label-main">This week</div>
               <div style="font-size:14px;font-weight:600;color:#fff;margin-top:2px" id="week-label-sub">—</div>
               <button id="week-edit-btn" data-action="bud-week-edit" style="display:none;margin-top:6px;font-size:11px;font-weight:700;padding:3px 12px;border-radius:20px;border:1px solid rgba(255,255,255,.45);background:rgba(255,255,255,.18);color:#fff;cursor:pointer;-webkit-tap-highlight-color:transparent">✎ Edit week</button>
             </div>
-            <button onclick="changeWeek(1)" id="week-next-btn" style="width:32px;height:32px;border-radius:50%;background:rgba(255,255,255,.2);border:none;color:#fff;font-size:20px;display:flex;align-items:center;justify-content:center;cursor:pointer">&#8250;</button>
+            <button onclick="changeWeek(1)" id="week-next-btn" style="width:32px;height:32px;border-radius:50%;background:rgba(255,255,255,.2);border:none;color:#fff;font-size:20px;display:flex;align-items:center;justify-content:center;cursor:pointer" aria-label="Next budget period">&#8250;</button>
           </div>
           <!-- The hero leads with ONE figure: what is actually still available to spend this
                week. It used to lead with income — a number that never changes and that you

@@ -17,7 +17,7 @@
 .habit-drag-handle:active{cursor:grabbing;background:rgba(var(--accent-rgb),.18);color:var(--text)}
 .modal-title{font-size:17px;font-weight:700;margin-bottom:14px}
 .modal-input{width:100%;height:46px;border:1.5px solid var(--border);border-radius:8px;font-size:15px;padding:0 12px;background:var(--card);color:var(--text)}
-.modal-input:focus{outline:none;border-color:var(--blue)}
+.modal-input:focus{outline:none;border-color:var(--accent-text)}
 .modal-btn-row{display:flex;gap:8px;margin-top:14px;position:sticky;bottom:0;background:#fff;padding:6px 0 2px}
 [data-theme="dark"] .modal-btn-row{background:#0f0f0f}
 .modal-btn{flex:1;padding:13px;border-radius:10px;font-size:14px;font-weight:600;cursor:pointer;border:none}
@@ -282,7 +282,7 @@
 }
 .settings-field label{display:block;font-size:12px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:0.4px;margin-bottom:5px}
 .settings-field input,.settings-field select{width:100%;height:44px;border:1.5px solid var(--border);border-radius:8px;font-size:15px;padding:0 12px;background:var(--card);color:var(--text);-webkit-appearance:none;appearance:none}
-.settings-field input:focus,.settings-field select:focus{outline:none;border-color:var(--blue)}
+.settings-field input:focus,.settings-field select:focus{outline:none;border-color:var(--accent-text)}
 .settings-2col{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 
 /* Toggle switch */

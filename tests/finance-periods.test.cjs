@@ -3,12 +3,21 @@ const {extract,extractConst}=require('./harness.cjs');
 const plain=x=>JSON.parse(JSON.stringify(x));
 function context(extra={}){
   const stores={},ctx=vm.createContext({console,Date,Set,Number,Math,
-    lsLoad:(k,f)=>stores[k]??f,lsSave:(k,v)=>stores[k]=plain(v),getLocalDate:()=> '2026-10-04',
+    budPlanOwner:()=> 'sample-owner',dailyAtomicLocalChange:change=>change(),lsLoad:(k,f)=>stores[k]??f,lsSave:(k,v)=>stores[k]=plain(v),getLocalDate:()=> '2026-10-04',
     localMidnight:s=>new Date(s+'T00:00:00'),dateStr:d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-'),
     ...extra});
   vm.runInContext(fs.readFileSync('js/finance-periods.js','utf8'),ctx);return ctx;
 }
 const period={id:'2026-10-02_2026-10-15',start:'2026-10-02',end:'2026-10-15',days:14};
+
+test('Budget names the schedule for the displayed dates and identifies a short first period',()=>{
+  const c=context(),weekly={frequency:'weekly',anchor:'2026-11-30'};
+  const store={config:weekly,periods:{},transition:{effectiveFrom:'2026-12-07',
+    config:{frequency:'fortnightly',anchor:'2026-12-08'},special:{start:'2026-12-07',end:'2026-12-07'}}};
+  for(const [date,heading] of [['2026-12-06','Weekly budget'],['2026-12-07','1-day budget'],['2026-12-08','Fortnightly budget']]){
+    assert.equal(c.budPeriodHeading(c.budPeriodRangeAt(store,date),store),heading);
+  }
+});
 
 test('budget keeps the original phone unknown amount and desktop guidance',()=>{
   const c=context({lsSave:()=>{throw Error('Rendering must not save');},
@@ -341,7 +350,7 @@ test('three rhythm changes retain historical bridge dates, plans and both naviga
   assert.deepEqual(plain(c.budPeriodRangeForStore(store,'2026-11-10')),{id:monthlyId,start:'2026-11-01',end:'2026-11-17',days:17});
   assert.equal(store.periods[bridgeId].notes,'Bridge plan');assert.equal(store.periods[bridgeId].opening,400);
   assert.deepEqual(plain(store.periods[firstId].reserves),{rent:25});assert.equal(store.periods[monthlyId].notes,'November plan');
-  assert.equal(store.periods[monthlyId].rollover.to,store.transition.destinationId);
+  assert.equal(store.periods[monthlyId].rollover.to,novemberBridge.id,'money already carried into this active period stays there');
   let range=c.budPeriodRangeForStore(store,'2026-10-03');
   for(let i=0;i<9;i++){
     const next=c.budPeriodAdjacent(store,range,1);assert.equal(next.start,c.budDateAdd(range.end,1));
@@ -354,24 +363,55 @@ test('three rhythm changes retain historical bridge dates, plans and both naviga
   assert.equal(c.budPeriodRangeForStore(store,'2026-11-25').start,'2026-11-23','cancelling only the pending third change resumes the latest active schedule');
   assert.equal(c.budPeriodRangeForStore(store,'2026-10-12').id,bridgeId);
 });
-test('period transitions retarget or remove only affected rollovers and preserve unrelated history',()=>{
-  const c=context(),oldId='2026-09-28_2026-10-04',store={config:{frequency:'weekly',anchor:'2026-09-28'},periods:{
-    earlier:{start:'2026-09-21',end:'2026-09-27',notes:'history',rollover:{to:oldId,amount:75,destination:'budget'}},
-    unrelated:{start:'2026-08-01',end:'2026-08-07',rollover:{to:'2026-08-08_2026-08-14',amount:10,destination:'budget'}}}};
-  const plan=c.budPeriodTransitionPlan(store,{frequency:'fortnightly',anchor:'2026-10-06'},'2026-10-04','next');
-  assert.deepEqual(plain(plan.rolloverIds),['earlier']);
-  const retargeted=c.budPeriodApplyTransition(store,plan,'retarget');
-  assert.equal(retargeted.periods.earlier.rollover.to,plan.destination.id);assert.equal(retargeted.periods.earlier.notes,'history');
-  assert.equal(retargeted.periods.unrelated.rollover.to,'2026-08-08_2026-08-14');
-  const removed=c.budPeriodApplyTransition(store,plan,'remove');assert.equal(removed.periods.earlier.rollover,undefined);
+test('a future fortnightly switch keeps incoming money in this week and retargets only outgoing allocations',()=>{
+  const c=context(),oldId='2026-12-07_2026-12-13',priorTarget='2026-12-14_2026-12-20';
+  const store={config:{frequency:'weekly',anchor:'2026-12-07'},periods:{
+    earlier:{start:'2026-11-30',end:'2026-12-06',notes:'keep',rollover:{to:oldId,amount:75,destination:'budget'}},
+    [oldId]:{start:'2026-12-07',end:'2026-12-13',opening:100,notes:'current',rollover:{to:priorTarget,amount:20,destination:'budget'}}
+  }};
+  const plan=c.budPeriodTransitionPlan(store,{frequency:'fortnightly',anchor:'2026-12-15'},'2026-12-07','next');
+  assert.deepEqual(plain(plan.rolloverIds),[oldId]);assert.equal(plan.special.id,'2026-12-14_2026-12-14');
+  const next=c.budPeriodApplyTransition(store,plan);
+  assert.deepEqual(plain(next.periods.earlier),store.periods.earlier);
+  const current=c.budPeriodCompute(plan.old,next.periods[oldId],[],[],next.periods,{});
+  assert.equal(current.incoming,75);assert.equal(current.available,155);
+  assert.equal(next.periods[oldId].rollover.to,plan.special.id);
+  assert.equal(c.budPeriodCompute(plan.special,{},[],[],next.periods,{}).incoming,20);
+  const removed=c.budPeriodApplyTransition(store,plan,'remove');
+  assert.equal(removed.periods[oldId].rollover,undefined);assert.deepEqual(plain(removed.periods.earlier),store.periods.earlier);
+  const now=c.budPeriodTransitionPlan(store,{frequency:'fortnightly',anchor:'2026-12-08'},'2026-12-07','now');
+  assert.ok(now.rolloverIds.includes('earlier'),'when the whole week is replaced its incoming link follows the selected allocation');
 });
-test('cancelling a future transition restores its rollover and removes only untouched placeholders',()=>{
-  const c=context({document:{getElementById:()=>null},showToast(){}}),oldId='2026-09-28_2026-10-04';c.budPeriodRefresh=()=>{};
-  const store={config:{frequency:'weekly',anchor:'2026-09-28'},periods:{earlier:{start:'2026-09-21',end:'2026-09-27',rollover:{to:oldId,amount:75,destination:'budget'}}}};
-  const plan=c.budPeriodTransitionPlan(store,{frequency:'fortnightly',anchor:'2026-10-06'},'2026-10-04','next'),changed=c.budPeriodApplyTransition(store,plan,'retarget');
-  c.budCyclesSave(changed);c.budPeriodCancelTransition();const restored=c.budCyclesLoad();
-  assert.equal(restored.transition,undefined);assert.equal(restored.periods.earlier.rollover.to,oldId);
-  assert.equal(restored.periods[plan.special.id],undefined);assert.equal(restored.periods[oldId],undefined);
+test('replacing and cancelling a scheduled payday restores the link while keeping later notes and rollover edits',()=>{
+  const oldId='2026-12-07_2026-12-13',priorTarget='2026-12-14_2026-12-20',today='2026-12-07';
+  const c=context({getLocalDate:()=>today,document:{getElementById:()=>null},showToast(){}});c.budPeriodRefresh=()=>{};
+  const store={config:{frequency:'weekly',anchor:today},periods:{[oldId]:{start:today,end:'2026-12-13',rollover:{to:priorTarget,amount:30,destination:'budget'}}}};
+  const apply=(s,anchor)=>c.budPeriodApplyTransition(s,c.budPeriodTransitionPlan(s,{frequency:'fortnightly',anchor},today));
+  const first=apply(store,'2026-12-15'),firstBridge=first.transition.destinationId;
+  first.periods[firstBridge].notes='Keep the shopping plan';
+  first.periods[oldId].rollover.amount=45;
+  const replaced=apply(first,'2026-12-17'),secondBridge=replaced.transition.destinationId;
+  assert.equal(replaced.periods[oldId].rollover.to,secondBridge);assert.equal(replaced.periods[oldId].rollover.amount,45);
+  c.budCyclesSave(replaced);c.budPeriodCancelTransition();const restored=c.budCyclesLoad();
+  assert.equal(restored.transition,undefined);
+  assert.deepEqual(plain(restored.periods[oldId].rollover),{to:priorTarget,amount:45,destination:'budget'});
+  assert.equal(restored.periods[firstBridge].notes,'Keep the shopping plan');assert.equal(restored.periods[secondBridge],undefined);
+});
+test('first explicit payday change retains legacy Monday weeks, dated receipts, spending, savings, refunds and notes',()=>{
+  const weeks={'2026-11-30':{inc_job:400,sav_amount:50,notes:'Earlier week'},'2026-12-07':{notes:'Last weekly plan'}};
+  const events=[{id:'pay',kind:'income',date:'2026-12-08',amount:700},{id:'save',kind:'savings',date:'2026-12-16',amount:60}];
+  const purchases=[{id:'buy',date:'2026-12-13',amount:32},{id:'refund',date:'2026-12-14',amount:-8}];
+  const before=JSON.stringify([weeks,events,purchases]),store={config:null,periods:{}},today='2026-12-07';
+  const c=context({budgetData:weeks,getLocalDate:()=> '2026-12-22'});
+  const plan=c.budPeriodTransitionPlan(store,{frequency:'fortnightly',anchor:'2026-12-15'},today);
+  const next=c.budPeriodApplyTransition(store,plan);c.budCyclesSave(next);
+  const after=c.budCyclesLoad(),ranges=[0,1,2].map(i=>c.budPeriodRangeForStore(after,today,i));
+  assert.deepEqual(ranges.map(r=>[r.start,r.end]),[['2026-12-07','2026-12-13'],['2026-12-14','2026-12-14'],['2026-12-15','2026-12-28']]);
+  const money=ranges.map(r=>c.budPeriodCompute(r,{},events,purchases,after.periods,{}));
+  assert.deepEqual(money.map(m=>[m.income,m.spent,m.savingsRecorded]),[[700,32,0],[0,-8,0],[0,0,60]]);
+  assert.equal(store.config,null);assert.equal(JSON.stringify([weeks,events,purchases]),before);
+  assert.equal(c.budPeriodRangeForStore(after,'2026-11-30').id,'2026-11-30_2026-12-06');
+  assert.equal(context({budgetData:{}}).budPeriodSetupStore(store).config,null);
 });
 test('reading a scheduled transition and its archived periods writes nothing',()=>{
   const saved={config:{frequency:'weekly',anchor:'2026-09-28'},periods:{old:{start:'2026-09-01',end:'2026-09-07'}},transition:{config:{frequency:'fortnightly',anchor:'2026-10-06'},effectiveFrom:'2026-10-05'}};
@@ -502,10 +542,64 @@ test('income setup saves explicitly, preserves other sources/history, and reject
   assert.equal(saves,1);assert.equal(cats[0].payAmount,1800);assert.equal(cats[0].payMode,'fixed');assert.equal(cats[1].name,'Other');
   assert.equal(c.budCyclesLoad().transition.config.sourceId,'salary');assert.equal(c.budCyclesLoad().periods.old.opening,200);
   assert.equal(c.budCyclesLoad().periods.newer.opening,777);
+  const pending=JSON.stringify(c.budCyclesLoad());fields.amount='1820';fields.name='Salary with overtime';
+  c.budIncomeEdit('salary');form.onsubmit({preventDefault(){},target:form});
+  assert.equal(JSON.stringify(c.budCyclesLoad()),pending,'editing only pay leaves the future transition intact');
+  const original=plain(c.budCyclesLoad());original.config={frequency:'weekly',anchor:'2026-09-28',sourceId:'side'};
+  c.budCyclesSave(original);fields.follow=false;fields.name='Former job';fields.cycle='irregular';fields.payDate='';
+  const futureJob=JSON.stringify(c.budCyclesLoad());
+  c.budIncomeEdit('side');form.onsubmit({preventDefault(){},target:form});
+  assert.equal(JSON.stringify(c.budCyclesLoad()),futureJob,'editing the previous source preserves the planned job and earlier schedule');
   c.budIncomeEdit('salary');cats[0].name='Changed on another device';
-  form.onsubmit({preventDefault(){},target:form});assert.equal(saves,1);assert.match(nodes['bp-error'].textContent,/changed elsewhere/);
+  form.onsubmit({preventDefault(){},target:form});assert.equal(saves,3);assert.match(nodes['bp-error'].textContent,/changed elsewhere/);fields.cycle='fortnightly';fields.payDate='2026-10-02';
   c.budCyclesSave({config:{frequency:'weekly',anchor:'2026-09-28'},history:[{effectiveFrom:'2026-10-01',config:{frequency:'fortnightly',anchor:'2026-10-01',sourceId:'salary'}}],periods:{old:{opening:200}}});
   c.budIncomeEdit('salary');fields.follow=false;form.onsubmit({preventDefault(){},target:form});
   const detached=c.budCyclesLoad();assert.equal(c.budPeriodConfigAt(detached,'2026-10-04').sourceId,undefined);
   assert.equal(detached.history[0].config.anchor,'2026-10-01');assert.equal(detached.periods.old.opening,200);
+});
+
+test('saving dates from the setup form keeps failed drafts, checks the owner and re-previews changed rollover allocations',()=>{
+  const today='2026-12-07',oldId='2026-12-07_2026-12-13';
+  const form={elements:{source:{value:''},frequency:{value:'fortnightly'},
+    anchor:{value:'2026-12-15',defaultValue:today,dataset:{frequency:'weekly',anchor:today}},
+    end:{value:''},secondDay:{value:''},transitionMode:{value:'next'}}};
+  let owner='one',fail=true,closes=0,saved={config:{frequency:'weekly',anchor:today},periods:{
+    [oldId]:{start:today,end:'2026-12-13',notes:'Keep this',rollover:{to:'2026-12-14_2026-12-20',amount:25,destination:'budget'}}
+  }};
+  const nodes={'bp-form':form,'bp-transition-preview':{dataset:{}},'bp-error':{},'bud-period-dialog':{close:()=>closes++}};
+  const c=context({budPlanOwner:()=>owner,getLocalDate:()=>today,activeCats:v=>v,loadIncCats:()=>[],escText:String,escAttr:String,fmtDate:String,
+    lsLoad:()=>plain(saved),lsSave:(_,v)=>{if(fail)return false;saved=plain(v);return true;},
+    FormData:class{get(key){return form.elements[key]?.value||'';}},setView(){},setBudgetView(){},document:{getElementById:id=>nodes[id]}});
+  c.budPeriodRefresh=()=>{};c.budPeriodDialog=()=>({querySelector:()=>({})});c.budPeriodLabel=p=>p.id;c.budPeriodSetupFields=()=>c.budPeriodSetupPreview();
+  const submit=()=>form.onsubmit({preventDefault(){},target:form});
+  c.budPeriodSetup();const before=JSON.stringify(saved);submit();
+  assert.equal(JSON.stringify(saved),before);assert.equal(closes,0);assert.match(nodes['bp-error'].textContent,/could not save/i);
+  fail=false;owner='other';submit();assert.equal(JSON.stringify(saved),before);assert.equal(closes,0);
+  owner='one';saved.periods[oldId].rollover.amount=50;submit();assert.equal(saved.transition,undefined);assert.match(nodes['bp-error'].textContent,/updated preview/);
+  submit();assert.equal(closes,1);assert.equal(saved.periods[oldId].rollover.amount,50);assert.equal(saved.periods[oldId].notes,'Keep this');
+  assert.equal(saved.transition.config.frequency,'fortnightly');
+});
+
+test('a storage failure rolls back both the new payday and pay source, and the same form can retry',()=>{
+  const {app,Cloud,Store}=require('./harness.cjs'),cloud=new Cloud(),disk=new Store(),c=app(cloud,disk);
+  vm.runInContext(fs.readFileSync('js/finance-periods.js','utf8'),c);
+  vm.runInContext(extract('saveIncCats'),c);
+  const cats=[{id:'salary',name:'Salary',payCycle:'weekly',payDate:'2026-12-07',payAmount:800}];
+  disk.setItem('daily_budget_inc_cats',JSON.stringify(cats));
+  disk.setItem('daily_budget_cycles',JSON.stringify({config:{frequency:'weekly',anchor:'2026-12-07',sourceId:'salary'},periods:{}}));
+  const before=[...disk.data],set=disk.setItem.bind(disk);
+  let fail=true;disk.keys=()=>[...disk.data.keys()];disk.setItem=(k,v)=>{
+    if(fail&&k==='daily_budget_cycles'){fail=false;throw Error('simulated disk full');}
+    set(k,v);
+  };
+  const form={},error={},fields={name:'New job',mode:'fixed',amount:'1700',cycle:'fortnightly',payDate:'2026-12-15'};
+  Object.assign(c,{getLocalDate:()=> '2026-12-07',budPlanOwner:()=> 'owner',loadIncCats:()=>c.lsLoad('daily_budget_inc_cats',[]),activeCats:x=>x,
+    incomePayCycle:x=>x.payCycle,getHourlyRate:()=>0,escText:String,escAttr:String,INC_PAY_CYCLES:[],
+    document:{getElementById:id=>id==='bp-form'?form:error,createElement:()=>({})},
+    FormData:class{get(k){return fields[k]||'';}has(k){return k==='follow';}},
+    budPeriodDialog:()=>({querySelector:()=>({append(){}})}),budIncomeFields(){},renderBudgetConfig(){},budPeriodRefresh(){},budIncomeManage(){}});
+  c.budIncomeEdit('salary');const submit=()=>form.onsubmit({preventDefault(){},target:form});submit();
+  assert.match(error.textContent,/could not save/i);assert.deepEqual([...disk.data],before);assert.equal(cloud.writes.length,0);
+  submit();assert.equal(c.budCyclesLoad().config.anchor,'2026-12-07');
+  assert.equal(c.budCyclesLoad().transition.config.anchor,'2026-12-15');assert.equal(c.loadIncCats()[0].payAmount,1700);
 });

@@ -201,3 +201,20 @@ test('native picker handlers stage only, and the dialog is outside the rebuilt s
   assert.match(html, /oncancel="event.preventDefault\(\);closeAccentPicker\(\)"/);
   assert.doesNotMatch(extract('renderDayColorPickers'), /id="static-accent-input"/);
 });
+
+test('former Grey renders a neutral hero and nearby custom colours retain their saturation', () => {
+  const { c, memory, writes } = fixture('static');
+  const saved = JSON.stringify({__rest__:'#6B7280'});
+  memory.set('daily_day_colors', saved);
+  assert.deepEqual(copy(c.heroStopsFor(c.currentAccentHex())),copy(c.heroStopsFor('#5c5c5c')));
+  assert.equal(memory.get('daily_day_colors'), saved);
+  assert.deepEqual(writes, []);
+  const custom = '#6b7281';
+  const [hue,saturation] = c._hexToHsl(custom);
+  for (const stop of Object.values(c.heroStopsFor(custom))) {
+    const [actualHue,actualSaturation] = c._hexToHsl(stop);
+    assert.ok(Math.abs(actualHue-hue)<.015);
+    assert.ok(Math.abs(actualSaturation-saturation)<.015);
+    assert.ok(c._contrastRatio(stop,'#ffffff')>=4.2);
+  }
+});

@@ -72,5 +72,5 @@ test('Daily apps is mounted once, searchable by install language and included of
   assert.match(cssSource,/\.daily-app-link\{[\s\S]*min-height:44px/);
   assert.match(cssSource,/\.daily-app-link:focus-visible\{outline:/);
   assert.match(cssSource,/\.daily-app-url\{[\s\S]*overflow-wrap:anywhere/);
-  assert.match(workerSource,/const CACHE_NAME = 'daily-v469'/);
+  assert.ok(Number(workerSource.match(/const CACHE_NAME = 'daily-v(\d+)'/)[1])>=469);
 });

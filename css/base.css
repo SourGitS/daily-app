@@ -23,8 +23,8 @@
   /* Accent as a hero FILL — white text sits on these, which is the opposite test to
      --accent-text. Pre-JS fallback only: applyAccent() writes the real contrast-checked pair
      as inline styles on :root. See heroStopsFor() in js/app.js. */
-  --accent-hero:#4A4A52;
-  --accent-hero-2:#26262C;
+  --accent-hero:#5c5c5c;
+  --accent-hero-2:#333333;
   --positive:#52B788;
   --success:#52B788;
   --danger:#E74C3C;
@@ -49,6 +49,7 @@
   --surface-card-top:0 1px 3px rgba(0,0,0,0.06);
   /* An elevated workspace (the Journal editor pane) — one step above an ordinary card. */
   --surface-raised:#ffffff;
+  --surface-field:#f5f5f5;
   --surface-raised-border:rgba(0,0,0,0.10);
   --surface-raised-top:0 2px 10px rgba(0,0,0,0.06);
   --text:#1c1c1e;
@@ -87,7 +88,8 @@
   --surface-card:#202020;
   --surface-card-border:rgba(255,255,255,.085);
   --surface-card-top:inset 0 1px 0 rgba(255,255,255,.045);
-  --surface-raised:#222225;
+  --surface-raised:#222222;
+  --surface-field:var(--bg);
   --surface-raised-border:rgba(255,255,255,.12);
   --surface-raised-top:inset 0 1px 0 rgba(255,255,255,.06);
   --text:#ffffff;

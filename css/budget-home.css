@@ -153,7 +153,7 @@
 .bud-row-name{font-size:14px;font-weight:500;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .bud-row-budget{font-size:11px;color:var(--muted);margin-top:1px}
 .bud-row-input{width:90px;height:38px;border:1.5px solid var(--border);border-radius:8px;font-size:16px;font-weight:500;text-align:center;background:var(--card);color:var(--text);-webkit-appearance:none;appearance:none}
-.bud-row-input:focus{outline:none;border-color:var(--blue)}
+.bud-row-input:focus{outline:none;border-color:var(--accent-text)}
 .bud-row-calc{font-size:15px;font-weight:600;min-width:70px;text-align:right}
 /* A typed weekly total is money, so it says so. The $ lives outside the input because the
    value inside is parsed straight back by budRecalc — a currency-formatted value with a
@@ -714,27 +714,27 @@ button.bud-day-row:active{background:var(--track);border-radius:10px}
 .home-cc-status.covered{background:rgba(82,183,136,.15);color:var(--green)}
 .home-cc-status.at-risk{background:rgba(var(--danger-rgb),.15);color:var(--danger)}
 .bud-row-label-input{flex:1;height:34px;border:1.5px solid var(--border);border-radius:8px;font-size:14px;padding:0 10px;background:var(--card);color:var(--text);margin-right:8px}
-.bud-row-label-input:focus{outline:none;border-color:var(--blue)}
+.bud-row-label-input:focus{outline:none;border-color:var(--accent-text)}
 /* Editable budget line-item rows (income / fixed / variable) */
 .bud-edit-row{display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--border)}
 .bud-edit-name{flex:1;min-width:0;height:38px;border:1px solid var(--border);border-radius:8px;font-size:14px;padding:0 10px;background:var(--card);color:var(--text)}
 .bud-edit-amt{width:88px;flex-shrink:0;height:38px;border:1px solid var(--border);border-radius:8px;font-size:15px;font-weight:500;text-align:center;background:var(--card);color:var(--text);-webkit-appearance:none;appearance:none}
-.bud-edit-name:focus,.bud-edit-amt:focus{outline:none;border-color:var(--blue)}
+.bud-edit-name:focus,.bud-edit-amt:focus{outline:none;border-color:var(--accent-text)}
 /* Billing-cycle picker on fixed expenses (/wk, /mo, /yr) — narrow, since it sits between the
    amount and the delete button on a phone-width row. */
 .bud-edit-cycle{width:62px;flex-shrink:0;height:38px;border:1px solid var(--border);border-radius:8px;font-size:13px;font-weight:600;text-align:center;background:var(--card);color:var(--text);-webkit-appearance:none;appearance:none;padding:0 4px}
-.bud-edit-cycle:focus{outline:none;border-color:var(--blue)}
+.bud-edit-cycle:focus{outline:none;border-color:var(--accent-text)}
 [data-theme="dark"] .bud-edit-cycle{background:rgba(255,255,255,0.06);border-color:rgba(255,255,255,0.1)}
 /* Second line of a fixed-expense row: optional website (drives the logo) + weekly conversion */
 .bud-edit-sub{display:flex;align-items:center;gap:8px;padding:0 0 8px 34px;margin-top:-2px}
 .bud-edit-site{flex:1;min-width:0;height:30px;border:1px solid var(--border);border-radius:7px;font-size:12px;padding:0 9px;background:transparent;color:var(--text)}
-.bud-edit-site:focus{outline:none;border-color:var(--blue)}
+.bud-edit-site:focus{outline:none;border-color:var(--accent-text)}
 .bud-edit-site::placeholder{color:var(--text-3)}
 .bud-edit-hint{font-size:11px;font-weight:700;color:var(--muted);white-space:nowrap;flex-shrink:0}
 .bud-edit-spacer{flex:1}
 /* Move-to-another-type control. Sits at the end of the sub-line on every category row. */
 .bud-edit-move{flex-shrink:0;height:30px;max-width:150px;border:1px solid var(--border);border-radius:7px;font-size:11px;font-weight:600;background:transparent;color:var(--muted);-webkit-appearance:none;appearance:none;padding:0 7px;cursor:pointer}
-.bud-edit-move:focus{outline:none;border-color:var(--blue)}
+.bud-edit-move:focus{outline:none;border-color:var(--accent-text)}
 /* Category logo / initial fallback. object-fit contains so non-square favicons aren't cropped. */
 .cat-icon-img{object-fit:contain;background:var(--bg);display:inline-block;vertical-align:middle}
 .cat-icon-letter{display:inline-flex;align-items:center;justify-content:center;background:rgba(var(--accent-rgb),.16);color:var(--accent-text);font-weight:800;line-height:1;vertical-align:middle}
@@ -783,7 +783,7 @@ button.bud-day-row:active{background:var(--track);border-radius:10px}
 .budget-setup-field>span>strong{display:block;font-size:13px;color:var(--text)}
 .budget-setup-field small{display:block;font-size:10px;font-weight:500;line-height:1.35;color:var(--muted);margin-top:2px}
 .budget-setup-field .soon{color:var(--warn);font-weight:750}
-.budget-setup-field input,.budget-setup-field select{width:100%;height:40px;border:1px solid var(--border);border-radius:9px;background:var(--bg);color:var(--text);padding:0 10px;font:inherit;font-size:13px}
+.budget-setup-field input,.budget-setup-field select{width:100%;height:40px;border:1px solid var(--border);border-radius:9px;background:var(--surface-field);color:var(--text);padding:0 10px;font:inherit;font-size:13px}
 .budget-setup-field .bud-edit-amt{text-align:left}
 .budget-setup-field input:focus,.budget-setup-field select:focus{outline:none;border-color:var(--accent)}
 .budget-setup-field .bud-edit-status.charging{border-color:rgba(82,183,136,.5)}
@@ -832,9 +832,9 @@ button.bud-day-row:active{background:var(--track);border-radius:10px}
    Following the accent does NOT reopen the per-cell colour question. One accent-tinted surface
    holding hairline-divided cells is still ONE surface; what .hero-panel exists to prevent is
    six cells in four saturated colours reading as six unrelated announcements. */
-.hero-surface{--hm-from:var(--accent-hero,#4A4A52);
-  --hm-mid:var(--accent-hero,#4A4A52);
-  --hm-to:var(--accent-hero-2,#26262C);
+.hero-surface{--hm-from:var(--accent-hero);
+  --hm-mid:var(--accent-hero);
+  --hm-to:var(--accent-hero-2);
   position:relative;overflow:hidden;border-radius:var(--radius-hero);color:#fff;
   background:linear-gradient(152deg,var(--hm-from) 0%,var(--hm-mid) 52%,var(--hm-to) 100%);
   box-shadow:0 6px 16px rgba(0,0,0,.18);text-shadow:0 1px 2px rgba(0,0,0,.18)}
@@ -942,7 +942,7 @@ button.bud-day-row:active{background:var(--track);border-radius:10px}
 .prev-pill.left{background:rgba(82,183,136,0.15);color:#52B788}
 .prev-pill.over{background:rgba(var(--danger-rgb),0.15);color:var(--danger)}
 .bud-notes-textarea{width:100%;min-height:64px;border:1.5px solid var(--border);border-radius:8px;padding:10px 12px;font-size:14px;color:var(--text);background:var(--card);resize:none;line-height:1.5}
-.bud-notes-textarea:focus{outline:none;border-color:var(--blue)}
+.bud-notes-textarea:focus{outline:none;border-color:var(--accent-text)}
 .bud-notes-textarea::placeholder{color:var(--muted)}
 /* Month composition: a RANKED BAR LIST, not a donut. A donut asks the reader to compare
    angles, which is the hardest visual judgement there is, and this data's tail is five
@@ -2393,7 +2393,7 @@ button.bud-day-row:active{background:var(--track);border-radius:10px}
 /* --accent-hero, not --accent: this is accent-coloured text on a WHITE pill, and every accent
    the app can hold is tuned to carry white text rather than to be readable under it. Same
    reasoning as Home's session-hero action. */
-.bov-act-primary{background:#fff;border-color:#fff;color:var(--accent-hero,#26262C);
+.bov-act-primary{background:#fff;border-color:#fff;color:var(--accent-hero);
   text-shadow:none}
 .bov-act-primary:hover{background:rgba(255,255,255,.9)}
 /* The hero's one lead action. It takes the row it is on and pushes the second action below it
@@ -2503,8 +2503,8 @@ button.bud-day-row:active{background:var(--track);border-radius:10px}
 .bov-month-costs strong{font-family:var(--font-num);font-weight:600;color:var(--text);margin-left:5px}
 .bov-range-form{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:8px 12px;margin-top:16px}
 .bov-range-form label{min-width:0;font-size:11px;font-weight:600;color:var(--muted)}
-.bov-range-form select,.bov-range-form input{box-sizing:border-box;min-width:0;width:100%;min-height:44px;padding:9px 10px;border:1px solid var(--border);border-radius:9px;background:var(--bg);color:var(--text);font:12px var(--font-ui)}
-.bov-range-form select{appearance:none;-webkit-appearance:none;padding-right:34px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='m3 4.5 3 3 3-3' fill='none' stroke='%23888888' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 11px center;background-size:12px}
+.bov-range-form select,.bov-range-form input{box-sizing:border-box;min-width:0;width:100%;min-height:44px;padding:9px 10px;border:1px solid var(--border);border-radius:9px;background:var(--surface-field);color:var(--text);font:12px var(--font-ui)}
+
 [data-theme=dark] .bov-range-form{color-scheme:dark}
 .bov-range-form select:focus-visible,.bov-range-form input:focus-visible{outline:2px solid var(--accent-text);outline-offset:2px}
 .bov-range-dates{display:grid;grid-column:1/-1;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;align-items:end}
