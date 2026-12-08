@@ -444,7 +444,8 @@ test('legacy Month and Yearly view values normalize to Plan rather than Overview
 const FNS = ['dateStr', 'localMidnight', 'catIsArchived', 'activeCats',
   'catStatus', 'catIsCharging', 'catCycle', 'catChargeType', 'catIsRecurring', 'catAmount',
   'catBudget', 'catChargeableBudget',
-  'weekIncome', 'weekIncomeKeys', 'weekFixedTotal', 'weekSavedAmt',
+  'weekIncome', 'weekIncomeKeys', 'weekFixedTotal', 'weekFixedEntries', 'budFixedWeekEnd',
+  'budRepricedReserve', 'budRecurringWeeklyAt', 'budPriceChanges', 'weekSavedAmt',
   'txnsForWeek', 'txnsForWeekCat', 'txnCatTotal', 'varCatAmount', 'weekKeyOf', 'weekVarTotal',
   'budAvailable', 'budWeekMoney', 'budPaceText'];
 

@@ -252,6 +252,8 @@ test('an old all-zero period repairs even if the broken migration marked it revi
   const repair=c.budPeriodInheritedPlan(period,saved);
   assert.equal(repair.automaticFixedRepair,true);assert.deepEqual(plain(repair.reserves),{rent:600,gym:40});
   assert.deepEqual(saved.reserves,{rent:0,gym:0});
+  const mixed={...saved,reserves:{rent:0,gym:0,archived:22,__unitemised:14}};
+  assert.deepEqual(plain(c.budPeriodInheritedPlan(period,mixed).reserves),{rent:600,gym:40,archived:22,__unitemised:14});
   assert.deepEqual(plain(c.budPeriodSuggestedReserves(period)),{rent:600,gym:40});
   const reviewed={...saved,allocationsReviewed:true};
   assert.equal(c.budPeriodInheritedPlan(period,reviewed).automaticFixedRepair,true);
@@ -428,6 +430,57 @@ test('a placeholder period receives suggestions but reviewed or explicit allowan
   assert.deepEqual(plain(c.budPeriodInheritedPlan(period,explicit)),explicit);
   const confirmed={...placeholder,fundingConfirmed:true};
   assert.deepEqual(plain(c.budPeriodInheritedPlan(period,confirmed)),confirmed);
+});
+test('dated ChatGPT prices update automatic fortnight allowances through reload, rollover and a later price change',()=>{
+  const config={frequency:'fortnightly',anchor:'2026-12-08'};
+  const bill={id:'chatgpt',name:'ChatGPT',chargeType:'subscription',cycle:'monthly',amount:30,
+    priceHistory:[{date:'2026-12-10',from:155,to:30}]};
+  const events=[{kind:'bill_payment',id:'paid-155',fixCatId:'chatgpt',date:'2026-11-30',amount:155}];
+  const purchases=[{date:'2026-12-09',amount:22},{date:'2026-12-18',amount:7}];
+  const saved={reserves:{chatgpt:71.54,custom:75},opening:500,fundingConfirmed:true,notes:'keep'};
+  const store={config,periods:{}},form={},fields={'sav-amount':{value:''},'week-notes':{value:'keep'}};
+  let today='2026-12-10',writes=0;
+  const boot=()=>{
+    const c=context({S:{view:'budget'},budgetView:'week',escText:String,getLocalDate:()=>today,
+      lsLoad:()=>plain(store),lsSave:(k,v)=>{writes++;Object.assign(store,plain(v));},
+      ledgerOf:()=>[],budgetData:{},ledgerData:events,txnData:purchases,loadFixCats:()=>[bill],
+      document:{getElementById:id=>id==='bp-form'?form:id==='bud-period-dialog'?{close(){}}:fields[id],querySelectorAll:()=>[]},
+      FormData:class{get(k){return k==='opening'?'510':'';}}});
+    vm.runInContext([extractConst('CAT_CYCLES'),extractConst('CAT_CHARGE_TYPES'),
+      ...['catStatus','catIsCharging','catIsArchived','activeCats','catIsRecurring','catChargeType','catBudget','catChargeableBudget',
+        'catAmount','catCycle','cyclePerWeek','catWeeklyFromAmount','budPriceChanges','budRecurringWeeklyAt','budRepricedReserve'].map(extract)].join('\n'),c);
+    c.budPeriodDialog=()=>{};c.budPeriodLabel=()=>'';c.budPeriodRefresh=()=>{};
+    return c;
+  };
+  let c=boot();
+  const previous=c.budPeriodRange(config,today,-1),current=c.budPeriodRange(config,today,0),future=c.budPeriodRange(config,today,1);
+  for(const p of [previous,current,future])store.periods[p.id]={...plain(saved),start:p.start,end:p.end};
+  const original=JSON.stringify([store,events,purchases]),originalPast=JSON.stringify(store.periods[previous.id]);
+  assert.equal(c.budPeriodMoney(previous).billPaid,155);
+  assert.equal(c.budPeriodMoney(previous).record.reserves.chatgpt,71.54);
+  assert.equal(c.budPeriodInheritedPlan(previous,null).reserves.chatgpt,71.54);
+  assert.equal(c.budPeriodMoney(current).record.reserves.chatgpt,13.84);
+  assert.equal(c.budPeriodMoney(future).record.reserves.chatgpt,13.84);
+  assert.equal(c.budPeriodMoney(current).spent,29);
+  assert.deepEqual(plain(c.budPeriodInheritedPlan(current,{reserves:{chatgpt:60}}).reserves),{chatgpt:60});
+  const exactWeek=c.budPeriodRange({frequency:'weekly',anchor:'2026-12-07'},today,0);
+  assert.equal(c.budPeriodInheritedPlan(exactWeek,{inheritedWeeklyPlan:true,reserves:{chatgpt:35.77}},{fix_chatgpt:'35.77'}).reserves.chatgpt,35.77);
+  c.budPeriodSaveFields(false);
+  assert.equal(JSON.stringify([store,events,purchases]),original);
+  assert.equal(writes,0);
+
+  c=boot();c.budPeriodAdjust();form.onsubmit({preventDefault(){},target:form});
+  assert.equal(writes,1);assert.equal(store.periods[current.id].opening,510);
+  assert.deepEqual(store.periods[current.id].reserves,{chatgpt:13.84,custom:75});
+  assert.equal(store.periods[current.id].notes,'keep');
+  assert.equal(JSON.stringify(store.periods[previous.id]),originalPast);
+
+  today='2027-01-08';bill.amount=52;bill.priceHistory.push({date:'2027-01-08',from:30,to:52});
+  c=boot();
+  assert.equal(c.budPeriodMoney(current).record.reserves.chatgpt,13.84);
+  assert.equal(c.budPeriodMoney(future).record.reserves.chatgpt,13.84,'the untouched next fortnight retains its effective allowance after it closes');
+  assert.equal(c.budPeriodMoney().record.reserves.chatgpt,24);
+  assert.equal(c.budPeriodMoney(previous).billPaid,155);assert.equal(writes,1);
 });
 test('moving between period breakdowns does not stamp an untouched allocation plan',()=>{
   const fields={'sav-amount':{value:'200'},'week-notes':{value:''}};

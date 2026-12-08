@@ -202,19 +202,34 @@ test('native picker handlers stage only, and the dialog is outside the rebuilt s
   assert.doesNotMatch(extract('renderDayColorPickers'), /id="static-accent-input"/);
 });
 
-test('former Grey renders a neutral hero and nearby custom colours retain their saturation', () => {
-  const { c, memory, writes } = fixture('static');
-  const saved = JSON.stringify({__rest__:'#6B7280'});
+test('former Grey renders neutral controls and heroes without overwriting saved choices', () => {
+  const { c, memory, writes, applied } = fixture('static');
+  const saved = JSON.stringify({__rest__:'#6B7280', Upper:'#268000'});
   memory.set('daily_day_colors', saved);
-  assert.deepEqual(copy(c.heroStopsFor(c.currentAccentHex())),copy(c.heroStopsFor('#5c5c5c')));
+  c.applyDayColour();
+  assert.equal(c.currentAccentHex(), '#5C5C5C');
+  assert.equal(applied['--accent'], '#5C5C5C');
+  assert.equal(applied['--accent-rgb'], c.hexToRgb('#5C5C5C'));
+  assert.equal(applied['--accent-text'], c.accentTextHex('#5C5C5C', true));
+  assert.equal(applied['--accent-hero'], c.heroStopsFor('#5C5C5C').from);
+  assert.equal(c.dayColorFor(null), '#5C5C5C');
+  assert.equal(c.dayColorFor('Upper'), '#268000');
   assert.equal(memory.get('daily_day_colors'), saved);
   assert.deepEqual(writes, []);
-  const custom = '#6b7281';
-  const [hue,saturation] = c._hexToHsl(custom);
-  for (const stop of Object.values(c.heroStopsFor(custom))) {
-    const [actualHue,actualSaturation] = c._hexToHsl(stop);
-    assert.ok(Math.abs(actualHue-hue)<.015);
-    assert.ok(Math.abs(actualSaturation-saturation)<.015);
-    assert.ok(c._contrastRatio(stop,'#ffffff')>=4.2);
+});
+
+test('a deliberately chosen slate or nearby custom colour retains its saturation', () => {
+  const { c, applied } = fixture('static');
+  for (const custom of ['#6b7280', '#6b7281']) {
+    c.openAccentPicker(); c.previewAccentPicker(custom); c.applyAccentPicker();
+    assert.equal(c.currentAccentHex(), custom);
+    assert.equal(applied['--accent'], custom);
+    const [hue,saturation] = c._hexToHsl(custom);
+    for (const stop of [applied['--accent-hero'], applied['--accent-hero-2']]) {
+      const [actualHue,actualSaturation] = c._hexToHsl(stop);
+      assert.ok(Math.abs(actualHue-hue)<.015);
+      assert.ok(Math.abs(actualSaturation-saturation)<.015);
+      assert.ok(c._contrastRatio(stop,'#ffffff')>=4.2);
+    }
   }
 });

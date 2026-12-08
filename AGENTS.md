@@ -1,5 +1,10 @@
 # Daily — Agent Handoff
 
+## v475 recurring bill price changes — 2026-12-08
+
+- Finance uses the dated price change to update automatically calculated allowances in a saved week or payday period. For a change from AUD 155 to AUD 30 per month, the weekly allowance moves from 35.77 to 6.92 and a full fortnight moves from 71.54 to 13.84. A bill paid at the old price keeps its original amount.
+- The legacy Grey accent renders neutral on payday controls. The payday calendar and spending for both weeks use the existing payday schedule.
+
 ## v474 daily tracking repairs — 2026-12-08
 
 - Workouts preserve same-day draft sets and notes, give an explicit choice when switching days and update an explicitly continued partial session. Retrying a failed save records one session. Log discards an untouched saved buffer on a later day, counts performed sets consistently and compares split prescriptions. Reduced Motion uses stationary completion feedback.

@@ -12,7 +12,8 @@ function fixture(seed = {}) {
       'cyclePerWeek', 'catWeeklyFromAmount', 'catBudget', 'catAmount', 'catCycle', 'catChargeType',
       'catIsRecurring', 'catStatus', 'catIsCharging', 'catIsArchived', 'catChargeableBudget',
       'dateStr', 'localMidnight', '_billMonthlyOn', '_billYearlyOn', 'catNextDue', 'catOccurrencesBetween',
-      'incomePayCycle', 'incomeNextPay', 'incomePayHint', 'incomePayDateHint', 'nextPayInfo', 'catUpdateField', 'weekFixedTotal',
+      'incomePayCycle', 'incomeNextPay', 'incomePayHint', 'incomePayDateHint', 'nextPayInfo', 'catUpdateField',
+      'weekFixedTotal', 'weekFixedEntries', 'weekKeyOf', 'budFixedWeekEnd', 'budRecurringWeeklyAt', 'budRepricedReserve', 'budPriceChanges',
       'budSaveConfig', 'setPayDay', 'setHourlyRate', 'catArchive', 'catRemoveItem',
       'migrateSubscriptionsToFixedOnce'].map(extract).join('\n'), a);
   a.activeCats = rows => rows.filter(c => !c.archived);

@@ -187,7 +187,8 @@ function budPeriodSuggestedReserves(p){
   const reserves={};
   if(!p||!(p.days>0))return reserves;
   activeCats(loadFixCats()).forEach(c=>{
-    const weekly=typeof catChargeableBudget==='function'?Number(catChargeableBudget(c))||0:0;
+    const weekly=typeof budRecurringWeeklyAt==='function'?budRecurringWeeklyAt(c,p.end):
+      typeof catChargeableBudget==='function'?catChargeableBudget(c):0;
     reserves[c.id]=budMoneyRound(weekly*p.days/7);
   });
   return reserves;
@@ -214,7 +215,30 @@ function budPeriodInheritedPlan(p,saved,basis){
     // Old transition records could contain an all-zero fixed plan. That was never a meaningful
     // user choice: fixed allowances are calculated from recurring expenses. Repair the read-only
     // snapshot immediately, without rewriting the saved history merely by opening the page.
-    return budPeriodZeroPlan(p,saved)?{...saved,reserves:budPeriodSuggestedReserves(p),automaticFixedRepair:true}:saved;
+    if(budPeriodZeroPlan(p,saved)){
+      const reserves={...saved.reserves};
+      for(const [id,amount] of Object.entries(budPeriodSuggestedReserves(p))){
+        if(reserves[id]==null||Number(reserves[id])===0)reserves[id]=amount;
+      }
+      return {...saved,reserves,automaticFixedRepair:true};
+    }
+    if(!saved.reserves||typeof budRepricedReserve!=='function')return saved;
+    // A period's end date stays fixed after rollover. An edit to the billed price can
+    // refresh its old automatic allowance without affecting any earlier period.
+    const inheritedWeek=saved.inheritedWeeklyPlan&&(basis||budgetData[p.start]);
+    let reserves;
+    for(const c of loadFixCats()){
+      if(!Object.hasOwn(saved.reserves,c.id))continue;
+      const original=saved.reserves[c.id],explicit=inheritedWeek?.['fix_'+c.id];
+      if(original==null||original===''||!Number.isFinite(Number(original)))continue;
+      if(explicit!=null&&explicit!==''&&Number(explicit)===Number(original))continue;
+      const amount=budRepricedReserve(c,original,p.end,p.days);
+      if(amount!==Number(original)){
+        if(!reserves)reserves={...saved.reserves};
+        reserves[c.id]=amount;
+      }
+    }
+    return reserves?{...saved,reserves}:saved;
   }
   if(p.days!==7||localMidnight(p.start).getDay()!==1){
     return {...(saved||{}),reserves:budPeriodSuggestedReserves(p),provisionalFixedPlan:true};
@@ -224,8 +248,8 @@ function budPeriodInheritedPlan(p,saved,basis){
   const ids=new Set(loadFixCats().map(c=>c.id));
   Object.keys(w.fixRates||{}).forEach(id=>ids.add(id));
   Object.keys(w).filter(k=>k.startsWith('fix_')).forEach(k=>ids.add(k.slice(4)));
-  ids.forEach(id=>{reserves[id]=weekFixedContribution(w,id);});
-  const remainder=budMoneyRound(weekFixedTotal(w)-Object.values(reserves).reduce((s,n)=>s+n,0));
+  ids.forEach(id=>{reserves[id]=weekFixedContribution(w,id,p.start);});
+  const remainder=budMoneyRound(weekFixedTotal(w,p.start)-Object.values(reserves).reduce((s,n)=>s+n,0));
   if(remainder>0)reserves.__unitemised=remainder;
   return {...(saved||{}),reserves,savings:weekSavedAmt(w),goal:getWeekVarGoal(w),inheritedWeeklyPlan:true};
 }
@@ -626,9 +650,9 @@ function budPeriodSubmitEdit(store,id){
 }
 function budPeriodAdjust(){
   const p=budPeriodViewed();if(!p)return budPeriodSetup();
-  const store=budCyclesLoad(),saved=store.periods[p.id]||{},r=budPeriodInheritedPlan(p,saved),calculated=budPeriodSuggestedReserves(p);
+  const store=budCyclesLoad(),saved=store.periods[p.id]||{},r=budPeriodInheritedPlan(p,saved);
   const baseline=budPeriodEditBaseline(store,p);
-  const reserves=r.automaticFixedRepair||r.provisionalFixedPlan||!Object.prototype.hasOwnProperty.call(r,'reserves')?calculated:{...r.reserves};
+  const reserves=r.reserves||budPeriodSuggestedReserves(p);
   budPeriodDialog('Budget settings','<p>'+escText(budPeriodLabel(p))+'</p>'+
     '<p class="bp-note">Fixed allowances are calculated automatically from Recurring bills for the length of this period. Change a recurring amount there, not in this snapshot.</p>'+
     '<label>Existing money allocated to this period<input name="opening" type="number" min="0" step="0.01" value="'+(r.opening||'')+'" placeholder="0"></label>'+
@@ -1069,13 +1093,14 @@ function budPeriodRenderCards(){
 function budPeriodSaveFields(finish){
   if(S.view!=='budget'||budgetView!=='week')return;
   const p=budPeriodViewed(),store=budCyclesLoad(),old=store.periods[p.id]||{},displayed=budPeriodInheritedPlan(p,old),next={...old,start:p.start,end:p.end};
-  if(displayed.automaticFixedRepair||displayed.provisionalFixedPlan||!Object.prototype.hasOwnProperty.call(old,'reserves'))next.reserves=budPeriodSuggestedReserves(p);
+  const displayedReserves=displayed.reserves||budPeriodSuggestedReserves(p);
+  next.reserves={...displayedReserves};
   delete next.zeroFixedPlan;delete next.zeroFixedConfirmed;delete next.automaticFixedRepair;delete next.provisionalFixedPlan;
   const capture=(id,key)=>{const el=document.getElementById(id);if(el)next[key]=key==='notes'?el.value:el.value===''?null:budMoneyRound(el.value);};
   capture('sav-amount','savings');capture('vargoal-input','goal');capture('week-notes','notes');
   document.querySelectorAll('[data-period-reserve]').forEach(el=>{next.reserves={...(next.reserves||{}),[el.dataset.periodReserve]:budMoneyRound(el.value)};});
   if(finish)next.finished=true;
-  const reservesChanged=Object.entries(next.reserves||{}).some(([id,n])=>Number(n||0)!==Number(old.reserves?.[id]||0));
+  const reservesChanged=Object.entries(next.reserves).some(([id,n])=>Number(n||0)!==Number(displayedReserves[id]||0));
   const savingChanged=Number(next.savings||0)!==Number(old.savings||0);
   if((next.notes||'')===(old.notes||'')&&(next.goal??null)===(old.goal??null)&&!reservesChanged&&!savingChanged&&!!next.finished===!!old.finished)return;
   if(reservesChanged||savingChanged)next.allocationsReviewed=true;

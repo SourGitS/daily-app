@@ -19,8 +19,10 @@ async function verify(browser, width) {
     const primary = dialog.locator('button[type=submit]');
     const waitForAccent = async color => page.waitForFunction(({element,color}) => getComputedStyle(element).backgroundColor===color,{element:await primary.elementHandle(),color});
     for (const theme of ['light','dark']) {
-      await page.evaluate(theme => { setTheme(theme); setStaticAccent('#5C5C5C'); },theme);
+      // Existing profiles can carry the old Grey preset's uppercase value.
+      await page.evaluate(theme => { setTheme(theme); setStaticAccent('#6B7280'); },theme);
       await waitForAccent('rgb(92, 92, 92)');
+      assert.equal(await page.evaluate(() => loadDayColors()[REST_COLOR_KEY]), '#6B7280');
       const result = await dialog.evaluate(d => {
         const style = selector => getComputedStyle(d.querySelector(selector));
         const input = style('input[name=anchor]');
@@ -43,6 +45,8 @@ async function verify(browser, width) {
       assert.equal(result.dateAppearance,'none');
       assert.equal(result.selectAppearance,'none');
       assert.equal(result.primary,'rgb(92, 92, 92)');
+      await page.evaluate(() => setStaticAccent('#5C5C5C'));
+      await waitForAccent('rgb(92, 92, 92)');
       await page.evaluate(() => setStaticAccent('#533B7E'));
       await waitForAccent('rgb(83, 59, 126)');
       assert.equal(await source.evaluate(el => getComputedStyle(el).backgroundColor),field);

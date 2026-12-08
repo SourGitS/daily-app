@@ -1728,9 +1728,7 @@ function accentTextHex(hex, isDark){
 // themselves the moment applyAccent() runs, with no re-render to remember to trigger.
 function heroStopsFor(hex){
   const fallback={from:'#5c5c5c',to:'#333333'};
-  // The former Grey preset is still present in older accounts. Draw that hero
-  // in the current neutral grey without rewriting the saved colour.
-  if(!/^#[0-9a-fA-F]{6}$/.test(hex||'') || hex.toLowerCase()==='#6b7280') return fallback;
+  if(!/^#[0-9a-fA-F]{6}$/.test(hex||'')) return fallback;
   const [hu,s,l]=_hexToHsl(hex);
   // Deepen the fill for contrast without boosting a muted tint into a saturated hue.
   const sat=Math.min(0.90,s);
@@ -1775,8 +1773,13 @@ function loadDayColors(){
   return m;
 }
 function saveDayColors(m){ lsSave('daily_day_colors', m, 'dayColors'); }
-function restColor(){ return loadDayColors()[REST_COLOR_KEY] || DEFAULT_ACCENT; }
-function dayColorFor(name){ const m=loadDayColors(); return (name&&m[name]) || m[REST_COLOR_KEY] || DEFAULT_ACCENT; }
+function restColor(colours=loadDayColors()){
+  const saved=colours[REST_COLOR_KEY];
+  // The retired Grey preset stored this uppercase literal. Custom pickers and
+  // favourites store lowercase, so an explicitly selected slate keeps its hue.
+  return saved==='#6B7280'?DEFAULT_ACCENT:(saved||DEFAULT_ACCENT);
+}
+function dayColorFor(name){ const m=loadDayColors(); return (name&&m[name]) || restColor(m); }
 function setDayColorEnc(encKey, hex){
   const key=decodeURIComponent(encKey);
   const m=loadDayColors(); m[key]=hex; saveDayColors(m);
@@ -4423,14 +4426,14 @@ function openFinanceCategoryEvidence(key){
         : 'Manual weekly field · '+fmtMoneyExact(w.val);
     }else if(c.kind==='Fixed'){
       const explicit=d['fix_'+c.id];
-      detail=explicit!==undefined&&explicit!==''?'Saved weekly field · '+fmtMoneyExact(explicit):'Frozen weekly rate · '+fmtMoneyExact(w.val);
+      detail=explicit!==undefined&&explicit!==''?'Saved weekly field · '+fmtMoneyExact(explicit):'Weekly allowance · '+fmtMoneyExact(w.val);
     }else detail='Legacy aggregate only; category-level source metadata was not stored.';
     return '<button class="stats-source-row" onclick="closeStatsEvidence();openBudgetWeekFromStats('+escAttr(JSON.stringify(w.key))+')"><div class="stats-source-top"><span>Week of '+fmtDate(w.key)+(w.label?' · '+_catEscHtml(w.label):'')+'</span><span>'+fmtMoneyExact(w.val)+'</span></div><div class="stats-source-meta">'+detail+'</div><div class="stats-review-link">Open source week →</div></button>';
   }).join('');
   const sourceRule=c.kind==='Variable'
     ? 'Variable category. Transactions govern whenever one or more matching records exist.'
     : c.kind==='Fixed'
-      ? 'Fixed category. A saved weekly field governs; otherwise the week’s frozen rate is used.'
+      ? 'Fixed category. An entered weekly amount takes precedence over the allowance for that week.'
       : 'Legacy aggregate. Category identity and item-level source metadata were not stored.';
   const period=c.periodLabel
     ? '<strong>'+_catEscHtml(c.periodLabel)+'</strong> · '+fmtMoneyExact(c.total||0)+
@@ -5094,7 +5097,7 @@ function buildWeekReviewHTML(){
     // (weekFixedTotal/weekVarTotal — the same data budRecalc feeds into "Total variable").
     // The old code used bd.snapshot.* (a stale aggregate) or config*Total() (the PLANNED
     // budget), so variable read as the plan's $670 instead of the $510 actually entered.
-    const fixed=weekFixedTotal(bd);
+    const fixed=weekFixedTotal(bd,mondayStr);
     const variable=weekVarTotal(bd);
     const leftover=inc>0?weekLeftover(bd):null;
     const col=leftover!==null&&leftover>=0?'var(--success)':'var(--danger)';
@@ -7105,12 +7108,6 @@ function exportBudgetCSV(){
   const anyHours=Object.values(budgetData).some(d=>incCats.some(c=>{const v=d&&d['hrs_'+c.id];return v!==undefined&&v!=='';}));
   // Single-category actual reader — same fallback logic as weekFixedTotal/weekVarTotal, just
   // isolated to one id instead of summed across every category.
-  function fixActual(d,id){
-    const v=d&&d['fix_'+id];
-    if(v!==undefined&&v!=='') return parseFloat(v)||0;
-    const cat=fixCats.find(c=>c.id===id);
-    return cat?(parseFloat(cat.default)||0):0;
-  }
   function varActual(d,id,key){ return varCatAmount(d,key,id); }
 
   // Recurring cost, read from the LIVE fixed categories rather than the retired
@@ -7138,7 +7135,8 @@ function exportBudgetCSV(){
     const mon=localMidnight(k);
     const income=weekIncome(d);
     const saved=weekSavedAmt(d);
-    const totalFixed=weekFixedTotal(d);
+    const fixedEntries=weekFixedEntries(d,k,fixCats);
+    const totalFixed=r2([...fixedEntries.values()].reduce((sum,n)=>sum+n,0));
     const totalVar=weekVarTotal(d,k);   // pass the week explicitly so transactions resolve
     const totalOut=r2(saved+totalFixed+totalVar);
     const leftover = income>0 ? r2(income-totalOut) : '';
@@ -7164,12 +7162,12 @@ function exportBudgetCSV(){
       key:k, mon, label:fmtWeekLabel(mon),
       incByCat, hrsByCat,
       income, saved, savRate, runningBal,
-      fixTransport:fixActual(d,'transport'),
+      fixTransport:fixedEntries.get('transport')||0,
       // Same value-or-default fallback weekFixedTotal applies to this line, so Section 8
       // can subtract it from Total Fixed exactly (not approximately).
-      fixSubs:fixActual(d,'subs'),
+      fixSubs:fixedEntries.get('subs')||0,
       varFood:varActual(d,'food',k), varPub:varActual(d,'pub',k), varPersonal:varActual(d,'personal',k),
-      varByCat, totalVar, totalFixed, subsWeekly, totalOut, leftover, leftoverPct,
+      varByCat, totalVar, totalFixed, subsWeekly:r2(recurCats.reduce((s,c)=>s+(fixedEntries.get(c.id)||0),0)), totalOut, leftover, leftoverPct,
       // A subset reading of the itemised expenses in this week, not a new total: it is never
       // subtracted from Total Variable and never added to Total Out.
       essential:weekEssentialSummary(k).total,
@@ -7672,17 +7670,6 @@ function aiPresetLabel(id){ const p=AI_PRESETS.find(x=>x.id===id); return p?p.la
 // ── Scope builders ────────────────────────────────────────────────
 // Each returns plain data. None of them reads the DOM, writes a store, or formats text.
 
-// The same precedence weekFixedTotal() uses, but for ONE category, so the per-category rows
-// and the week total can never disagree. null means "did not charge this week": a frozen week
-// only counts the categories that existed when it was frozen, which is exactly what stops a
-// price changed today from rewriting an older week.
-function aiFixCatAmount(d,c){
-  const v=d&&d['fix_'+c.id];
-  if(v!==undefined&&v!=='') return parseFloat(v)||0;   // explicit entry always wins
-  const rates=d&&d.fixRates;
-  if(rates) return Object.prototype.hasOwnProperty.call(rates,c.id)?(parseFloat(rates[c.id])||0):null;
-  return catChargeableBudget(c);                       // legacy week with no frozen rates
-}
 function aiWeekKeysIn(range){
   return Object.keys(budgetData||{})
     .filter(k=>aiIsDate(k)&&k>=range.from&&k<=range.to)
@@ -7722,7 +7709,8 @@ function aiBudgetScope(range){
     const income=[], fixed=[], variable=[];
     const countedIncome=new Set(weekIncomeKeys(d));
     incCats.forEach(c=>{ if(!countedIncome.has('inc_'+c.id)) return; const n=parseFloat(d['inc_'+c.id])||0; bump('inc',c,n); if(n) income.push({id:c.id,name:catLabel(c),amount:aiR2(n)}); });
-    fixCats.forEach(c=>{ const n=aiFixCatAmount(d,c); if(n===null) return; bump('fix',c,n); if(n) fixed.push({id:c.id,name:catLabel(c),amount:aiR2(n)}); });
+    const fixedEntries=weekFixedEntries(d,k,fixCats);
+    fixCats.forEach(c=>{ if(!fixedEntries.has(c.id))return; const n=fixedEntries.get(c.id); bump('fix',c,n); if(n) fixed.push({id:c.id,name:catLabel(c),amount:aiR2(n)}); });
     varCats.forEach(c=>{ const n=varCatAmount(d,k,c.id); bump('var',c,n); if(n) variable.push({id:c.id,name:catLabel(c),amount:aiR2(n)}); });
     const goal=(typeof getWeekVarGoal==='function')?getWeekVarGoal(d):null;
     const row={
@@ -7732,7 +7720,7 @@ function aiBudgetScope(range){
       income:      aiR2(weekIncome(d)),
       legacyIncomeExcluded: aiR2(weekLegacyIncomeShadow(d)),
       actualSpent: aiR2(weekVarTotal(d,k)),    // variable spending that actually happened
-      committed:   aiR2(weekFixedTotal(d)),    // recurring cost accrued — NOT discretionary spend
+      committed:   aiR2([...fixedEntries.values()].reduce((sum,n)=>sum+n,0)),
       saved:       aiR2(weekSavedAmt(d)),
       available:   aiR2(weekLeftover(d)),
       spendingGoal: goal==null?null:aiR2(goal),
@@ -7897,8 +7885,8 @@ function aiSubscriptionsScope(){
     }
     if(c.site) row.website=String(c.site);
     if(Array.isArray(c.priceHistory)&&c.priceHistory.length){
-      row.priceHistory=c.priceHistory.filter(h=>h&&h.date)
-        .map(h=>({date:String(h.date), from:aiR2(h.from), to:aiR2(h.to)}));
+      row.priceHistory=budPriceChanges(c).filter(h=>h.from!==h.to)
+        .map(h=>({date:h.date,from:h.from===''?null:aiR2(h.from),to:h.to===''?null:aiR2(h.to)}));
     }
     if(c.paymentAccountId) row.paymentAccountId=String(c.paymentAccountId);
     if(acct&&acct.name) row.paymentAccountName=String(acct.name);
@@ -8444,7 +8432,7 @@ function renderDailyContextMarkdown(ctx){
       if(priced.length){
         push('### Price changes','');
         priced.forEach(x=>push('- **'+aiCell(x.name)+'**: '+
-          x.priceHistory.map(h=>h.date+' '+aiMoney(h.from)+' → '+aiMoney(h.to)).join(' · ')));
+          x.priceHistory.map(h=>h.date+' '+(h.from==null?'unset':aiMoney(h.from))+' → '+(h.to==null?'unset':aiMoney(h.to))).join(' · ')));
         blank();
       }
     }
@@ -9772,7 +9760,7 @@ function aiValBillPayment(d,id){
   // now. That is a review item, not an error: the payment is real either way.
   const wk=txnWeekOf(date);
   const wd=budgetData&&budgetData[wk];
-  const accrued=wd?weekFixedContribution(wd, cat.rec.id):0;
+  const accrued=wd?weekFixedContribution(wd,cat.rec.id,wk):0;
   if(!wd) conflicts.push('Daily has no budget week for '+aiActFmtDate(wk)+', so nothing was accrued for '+catLabel(cat.rec)+
     ' then. The payment is recorded, but that week shows no committed cost to match it — review whether the week is missing.');
   else if(!accrued) conflicts.push('The week of '+aiActFmtDate(wk)+' accrued nothing for '+catLabel(cat.rec)+
@@ -11290,7 +11278,7 @@ function renderCatBudgetList(containerId, type, kind){
         ? 'Set a date to show this in Upcoming charges'
         : '<span class="'+(days<=3?'soon':'')+'">'+
             (days===0?'charges today':days===1?'charges tomorrow':'in '+days+' days')+'</span>';
-      const hist=Array.isArray(c.priceHistory)?c.priceHistory:[];
+      const hist=budPriceChanges(c).filter(h=>h.from!==h.to);
       const last=hist.length?hist[hist.length-1]:null;
       recurFields=
         '<label class="budget-setup-field"><span>Next billing date<small>'+dueHint+'</small></span><input class="bud-edit-due" type="date" value="'+(c.dueDate?String(c.dueDate).slice(0,10):'')+'" onchange="catUpdateField('+escAttr(JSON.stringify(type))+','+escAttr(JSON.stringify(c.id))+',\'dueDate\',this.value)"></label>'+
@@ -11298,7 +11286,7 @@ function renderCatBudgetList(containerId, type, kind){
           CAT_STATUSES.map(o=>'<option value="'+escAttr(o.id)+'"'+(o.id===st?' selected':'')+'>'+o.label+'</option>').join('')+'</select></label>'+
         '<label class="budget-setup-field"><span>Payment account<small>Where this bill or subscription is charged</small></span><select class="bud-edit-account" onchange="catUpdateField('+escAttr(JSON.stringify(type))+','+escAttr(JSON.stringify(c.id))+',\'paymentAccountId\',this.value)">'+catPaymentAccountOptions(c)+'</select></label>'+
         '<label class="budget-setup-field"><span>Website<small>Optional — also helps Daily find a recognisable logo</small></span><input class="bud-edit-site" value="'+_catEsc(c.site||'')+'" placeholder="example.com" onchange="catUpdateField('+escAttr(JSON.stringify(type))+','+escAttr(JSON.stringify(c.id))+',\'site\',this.value)"></label>'+
-        (last?'<div class="bud-edit-pricehist">Previous price: '+fmtMoneyExact(last.from)+' until '+fmtDate(last.date)+' · now '+fmtMoneyExact(last.to)+(last.to>last.from?' <span class="ph-up">↑</span>':' <span class="ph-down">↓</span>')+'</div>':'');
+        (last?'<div class="bud-edit-pricehist">Previous price: '+(last.from===''?'Unset':fmtMoneyExact(last.from))+' until '+fmtDate(last.date)+' · now '+(last.to===''?'unset':fmtMoneyExact(last.to))+'</div>':'');
     }
     const open=catIsUnnamed(c)||_budgetSetupOpen.has(type+':'+c.id);
     return '<details class="budget-setup-item'+(recurring&&!catIsCharging(c)?' inactive':'')+'" data-cat-key="'+type+':'+_catEsc(c.id)+'"'+(open?' open':'')+'>'+
@@ -11587,7 +11575,7 @@ function budAvailable(income, committed, spent, saved){
 function budWeekMoney(d, key){
   const week=d||{};
   const income=weekIncome(week);
-  const committed=weekFixedTotal(week);
+  const committed=weekFixedTotal(week,key);
   const spent=weekVarTotal(week,key);
   const saved=weekSavedAmt(week);
   return {week, key, income, committed, spent, saved,
@@ -11643,7 +11631,7 @@ function payCycleForecast(available, week){
     seen[b.cat.id]=1;
     // Give back exactly what the weekly accrual took for this charge — which is zero for a
     // charge that is not part of this week's fixed total at all. See weekFixedContribution.
-    addBack += weekFixedContribution(wk, b.cat.id);
+    addBack += weekFixedContribution(wk,b.cat.id,weekKey(monday));
   });
   const unpriced=bills.filter(b=>b.amount===null).length;
   const projected=(available==null||unpriced)?null:(available+addBack-scheduled);
@@ -11654,8 +11642,8 @@ function catUpdateField(type,id,field,val){
   const cats=BUD_CAT_LOAD[type](); const c=cats.find(x=>x.id===id); if(!c) return;
   const details=document.querySelector('.budget-setup-item[data-cat-key="'+type+':'+CSS.escape(String(id))+'"]');
   if(details&&details.open) _budgetSetupOpen.add(type+':'+id);
-  const prevAmount=(field==='amount')?parseFloat(catAmount(c)):null;
   const billedAmount=catAmount(c);
+  const oldCycle=catCycle(c);
   const inferredChargeType=type==='fix'?catChargeType(c):'';
   // Empty stays empty rather than becoming 0 — "no target set" and "target of zero" are
   // different things, and only the first should leave the field blank next time.
@@ -11673,12 +11661,15 @@ function catUpdateField(type,id,field,val){
   // Price history, recorded automatically. "Which subscription went up?" is unanswerable
   // without it, and asking the user to log a price rise by hand guarantees it never happens.
   // Only real changes on recurring charges are kept, so ordinary edits don't accumulate noise.
-  if(type==='fix'&&field==='amount'&&catIsRecurring(c)){
-    const now=parseFloat(catAmount(c));
-    if(!isNaN(now)&&!isNaN(prevAmount)&&prevAmount!==now){
+  if(type==='fix'&&(field==='amount'||field==='cycle')&&catIsRecurring(c)){
+    const prevAmount=billedAmount===''?'':Number(billedAmount);
+    const now=catAmount(c)===''?'':Number(catAmount(c));
+    if(Number.isFinite(Number(now))&&Number.isFinite(Number(prevAmount))&&(prevAmount!==now||oldCycle!==catCycle(c))){
       c.priceHistory=Array.isArray(c.priceHistory)?c.priceHistory:[];
-      c.priceHistory.push({date:getLocalDate(), from:prevAmount, to:now});
-      if(c.priceHistory.length>24) c.priceHistory=c.priceHistory.slice(-24);
+      // Older price changes did not store a cycle. Preserve their units before changing it.
+      if(field==='cycle') c.priceHistory=c.priceHistory.map(h=>h&&!h.fromCycle?{...h,fromCycle:oldCycle,toCycle:oldCycle}:h);
+      c.priceHistory.push({date:getLocalDate(),from:prevAmount,to:now,fromCycle:oldCycle,toCycle:catCycle(c),
+        charging:!catIsArchived(c)&&catIsCharging(c)});
     }
   }
   BUD_CAT_SAVE[type](cats);
@@ -11990,7 +11981,7 @@ function weekSpending(d){
   const hasVariable=keys.some(k=>k.startsWith('var_')&&k!=='var_goal')||(wk&&txnsForWeek(wk).length>0);
   // Resolve the two halves independently. A new transaction must override a manual variable
   // figure without also discarding a legacy snapshot's only surviving fixed aggregate.
-  const fixed=hasFixed?weekFixedTotal(d):(d.snapshot?parseFloat(d.snapshot.fixed)||0:weekFixedTotal(d));
+  const fixed=hasFixed?weekFixedTotal(d,wk):(d.snapshot?parseFloat(d.snapshot.fixed)||0:weekFixedTotal(d,wk));
   const variable=hasVariable?weekVarTotal(d,wk):(d.snapshot?parseFloat(d.snapshot.variable)||0:weekVarTotal(d,wk));
   return fixed+variable;
 }
@@ -12384,11 +12375,7 @@ function fmtWeekLabel(monday){
   return monday.toLocaleDateString('en-AU',opts)+' – '+sun.toLocaleDateString('en-AU',opts);
 }
 function getBudWeekData(key){
-  return budgetData[key]||{
-    inc_fuji:'',inc_mcd:'',
-    sav_amount:'',fix_transport:'',
-    var_food:'',var_pub:'',var_personal:'',notes:''
-  };
+  return budgetData[key]||{};
 }
 function getMonthDate(offset){
   const today=localMidnight(getLocalDate());
@@ -12872,7 +12859,8 @@ function migrateCatBudgetsOnce(){
 // and adding a brand-new fixed category made it appear in weeks that pre-dated it entirely.
 // Each week therefore freezes the rates that applied to it, once, the first time it is
 // written: d.fixRates = {catId: amountAtTheTime}.
-//   • A category IN fixRates with a blank cell resolves to the frozen rate, not today's price.
+//   • A blank cell starts from the frozen rate. A dated price change updates that allowance
+//     in the week of the edit and later weeks, while an explicit weekly entry keeps its amount.
 //   • A category NOT in fixRates did not exist when that week was live, so it contributes
 //     nothing — which is what stops a new expense back-dating itself across your history.
 // Weeks written before this existed have no fixRates and keep the old behaviour, so nothing
@@ -12882,10 +12870,46 @@ function migrateCatBudgetsOnce(){
 // recurring charge is kept (its history and price record are worth having) but stops costing
 // money — which is the practical reason to record the state at all rather than deleting it.
 function catChargeableBudget(c){ return !catIsArchived(c)&&catIsCharging(c) ? catBudget(c) : 0; }
-function budEnsureFixRates(d){
+// A price applies to the planning period containing the edit. Later edits never change
+// the rate for a period that had already ended. Legacy price entries use the bill's cycle.
+function budPriceChanges(c){
+  if(!Array.isArray(c?.priceHistory))return [];
+  return c.priceHistory.filter(h=>h&&/^\d{4}-\d{2}-\d{2}$/.test(h.date)&&
+    h.from!=null&&h.to!=null&&
+    Number.isFinite(Number(h.from))&&Number.isFinite(Number(h.to))).slice().sort((a,b)=>a.date.localeCompare(b.date));
+}
+function budRecurringTermsAt(c,end){
+  const next=end&&budPriceChanges(c).find(h=>h.date>end);
+  return next?{amount:next.from,cycle:next.fromCycle||catCycle(c)}:{amount:catAmount(c),cycle:catCycle(c)};
+}
+function budRecurringWeeklyAt(c,end){
+  if(!end||!c?.priceHistory?.length)return catChargeableBudget(c);
+  const next=budPriceChanges(c).find(h=>h.date>end);
+  if(!next)return catChargeableBudget(c);
+  if(next.charging===false)return 0;
+  return Number(catWeeklyFromAmount(next.from,next.fromCycle||catCycle(c)))||0;
+}
+function budRepricedReserve(c,saved,end,days=7){
+  let amount=Number(saved)||0;
+  if(!end||!c?.priceHistory?.length)return amount;
+  const allowance=(price,cycle)=>Math.round(Number(catWeeklyFromAmount(price,cycle))*days/7*100)/100;
+  for(const h of budPriceChanges(c)){
+    if(h.date>end)break;
+    if(h.charging===false)continue;
+    if(amount===allowance(h.from,h.fromCycle||catCycle(c)))amount=allowance(h.to,h.toCycle||catCycle(c));
+  }
+  return amount;
+}
+function budFixedWeekEnd(key){
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(key))return null;
+  const end=localMidnight(key);
+  end.setDate(end.getDate()+6);
+  return dateStr(end);
+}
+function budEnsureFixRates(d,key){
   if(!d || d.fixRates) return;
-  const rates={};
-  loadFixCats().forEach(c=>{ rates[c.id]=catChargeableBudget(c); });
+  const rates={},end=budFixedWeekEnd(key);
+  loadFixCats().forEach(c=>{ rates[c.id]=budRecurringWeeklyAt(c,end); });
   d.fixRates=rates;
 }
 function openBudgetWeekFromStats(key){
@@ -12961,7 +12985,7 @@ function budFreezeLegacyRatesOnce(){
       const d=budgetData[k];
       if(!d || typeof d!=='object' || d.fixRates) return;
       if(!Object.keys(d).length) return;       // nothing recorded for that week
-      budEnsureFixRates(d);
+      budEnsureFixRates(d,k);
       changed=true;
     });
     // Local-only on purpose. Budget weeks sync per-week (syncBudgetDataToFirebase), not as a
@@ -12973,10 +12997,10 @@ function budFreezeLegacyRatesOnce(){
   }catch(e){}
   localStorage.setItem('daily_budget_rates_frozen','1');
 }
-function weekFixedTotal(d){
-  let t=0;
+function weekFixedEntries(d,key,current=loadFixCats()){
+  const entries=new Map(),end=budFixedWeekEnd(key||weekKeyOf(d));
   const rates=d&&d.fixRates;
-  const current=loadFixCats(), byId={}; current.forEach(c=>{ byId[c.id]=c; });
+  const byId=new Map(current.map(c=>[c.id,c]));
   const rawIds=new Set(Object.keys(d||{}).filter(k=>k.startsWith('fix_')).map(k=>k.slice(4)));
   // Explicit historical fields define their own legacy category set. Only a truly fieldless,
   // unfrozen object falls back to current defaults (the pre-dynamic-category behaviour).
@@ -12984,34 +13008,20 @@ function weekFixedTotal(d){
   if(rates) Object.keys(rates).forEach(id=>ids.add(id));
   ids.forEach(id=>{
     const v=d&&d['fix_'+id];
-    if(v!==undefined&&v!=='') { t+=parseFloat(v)||0; return; }   // explicit entry always wins
-    if(rates){
-      // Frozen week: only categories that existed then count, at the rate that applied then.
-      if(Object.prototype.hasOwnProperty.call(rates,id)) t+=parseFloat(rates[id])||0;
-      return;
-    }
-    if(byId[id]) t += catChargeableBudget(byId[id]);   // legacy week with no frozen rates — original behaviour
+    if(v!==undefined&&v!=='')entries.set(id,parseFloat(v)||0);
+    else if(rates){
+      if(Object.prototype.hasOwnProperty.call(rates,id))entries.set(id,budRepricedReserve(byId.get(id),rates[id],end));
+    }else if(byId.has(id))entries.set(id,budRecurringWeeklyAt(byId.get(id),end));
   });
-  return t;
+  return entries;
 }
-// What weekFixedTotal() above actually contributed for ONE category in a given week.
-// The pay-cycle forecast needs this to give back exactly what the weekly accrual took, and
-// "its weekly budget" is NOT the same answer: a frozen week counts only the categories that
-// existed when its rates were frozen, and a week carrying explicit fix_ fields counts only
-// those ids — so a charge added later contributes nothing at all and must not be credited.
-// This mirrors the three precedence rules above deliberately; keep the two in step.
-function weekFixedContribution(d, id){
-  const rates=d&&d.fixRates;
-  const rawIds=new Set(Object.keys(d||{}).filter(k=>k.startsWith('fix_')).map(k=>k.slice(4)));
-  const current=loadFixCats();
-  const ids=new Set((rates||rawIds.size)?[...rawIds]:current.map(c=>c.id));
-  if(rates) Object.keys(rates).forEach(k=>ids.add(k));
-  if(!ids.has(id)) return 0;                       // not part of this week's fixed total
-  const v=d&&d['fix_'+id];
-  if(v!==undefined&&v!=='') return parseFloat(v)||0;   // explicit entry always wins
-  if(rates) return Object.prototype.hasOwnProperty.call(rates,id)?(parseFloat(rates[id])||0):0;
-  const c=current.find(x=>x.id===id);
-  return c?catChargeableBudget(c):0;
+function weekFixedTotal(d,key){
+  let total=0;
+  for(const amount of weekFixedEntries(d,key).values())total+=amount;
+  return total;
+}
+function weekFixedContribution(d,id,key){
+  return weekFixedEntries(d,key).get(id)||0;
 }
 // ── Transaction ledger ────────────────────────────────────────────
 // Variable spending used to be one number per category per week: spend $18 then $42 and you
@@ -13182,7 +13192,7 @@ function weekKeyOf(d){
   if(!d) return null;
   if(d.wk) return d.wk;
   try{
-    for(const k in budgetData){ if(budgetData[k]===d){ d.wk=k; return k; } }
+    for(const k in budgetData){ if(budgetData[k]===d)return k; }
   }catch(e){}
   return null;
 }
@@ -13203,7 +13213,7 @@ function weekVarTotal(d,mondayStr){
   return t;
 }
 // Sum of all fixed-category amounts for a week (same pattern as weekSpending's fixed half).
-function weekFixed(d){ return weekFixedTotal(d); }
+function weekFixed(d,key){ return weekFixedTotal(d,key); }
 // ── Money palette ───────────────────────────────────────────
 // Money direction is the one thing on a budget chart worth encoding in colour, so it is:
 //   · income / earned      → a rich green, fixed per theme, NEVER the runtime accent
@@ -13470,12 +13480,16 @@ function budPlanSection(id, icon, label, sumId, bodyHtml, editType, isCur){
 // the heading and the figure are readable with the body collapsed and without opening any
 // other card. Edit/Done sits in a tools row of its own rather than on the header, matching
 // the Spending card; the `data-action="bud-edit-toggle"` contract is unchanged.
-function renderFixedCardBody(data,isCur){
+function renderFixedCardBody(data,isCur,key){
   const editing=budEditMode.fix && isCur;
-  const cats=activeCats(loadFixCats()); // archived keep counting in totals, just no row
+  const all=loadFixCats(),entries=weekFixedEntries(data,key,all);
+  const end=budFixedWeekEnd(key),past=end&&end<getLocalDate();
+  const cats=all.filter(c=>(!past||entries.has(c.id))&&(!catIsArchived(c)||entries.get(c.id)));
   const weeklyCats=cats.filter(c=>!catIsRecurring(c));
-  const routineCats=cats.filter(c=>catIsRecurring(c)&&['weekly','fortnightly','monthly'].includes(catCycle(c)));
-  const periodicCats=cats.filter(c=>catIsRecurring(c)&&['quarterly','yearly'].includes(catCycle(c)));
+  const recurring=cats.filter(catIsRecurring);
+  const termsById=new Map(recurring.map(c=>[c.id,budRecurringTermsAt(c,end)]));
+  const routineCats=recurring.filter(c=>['weekly','fortnightly','monthly'].includes(termsById.get(c.id).cycle));
+  const periodicCats=recurring.filter(c=>['quarterly','yearly'].includes(termsById.get(c.id).cycle));
 
   const rows=weeklyCats.map(c=>{
     const raw=data['fix_'+c.id];
@@ -13484,7 +13498,7 @@ function renderFixedCardBody(data,isCur){
     // "the usual $50" rather than the old, misleading "$0".
     return '<div class="bud-row bud-cat-row" data-cat-id="'+escAttr(c.id)+'">'+
       budCatNameHtml('fix',c,isCur,editing)+
-      '<input class="bud-row-input" type="number" inputmode="decimal" id="fix-'+escAttr(c.id)+'" placeholder="$'+catBudget(c).toFixed(0)+'" value="'+val+'" oninput="budRecalc();budSaveDraft()"'+(isCur?'':' disabled')+'>'+
+      '<input class="bud-row-input" type="number" inputmode="decimal" id="fix-'+escAttr(c.id)+'" placeholder="'+fmtMoneyExact(entries.get(c.id)||0)+'" value="'+escAttr(val)+'" oninput="budRecalc();budSaveDraft()"'+(isCur&&!catIsArchived(c)?'':' disabled')+'>'+
       (editing?'<button class="delete-cat-btn" data-type="fix" data-id="'+escAttr(c.id)+'" aria-label="Remove category">×</button>':'')+
     '</div>';
   }).join('');
@@ -13493,12 +13507,14 @@ function renderFixedCardBody(data,isCur){
   // Each detail shows its actual billed amount/cadence alongside the weekly budget reserve.
   const groupHtml=(id,label,groupCats)=>{
     if(!groupCats.length) return '';
-    const total=groupCats.reduce((s,c)=>s+catBudget(c),0), open=budRecurOpen(id);
+    const total=groupCats.reduce((s,c)=>s+(entries.get(c.id)||0),0), open=budRecurOpen(id);
     const items=groupCats.map(c=>{
-      const cycle=catCycle(c), cycleLabel=(CAT_CYCLES.find(x=>x.id===cycle)||{}).label||cycle;
-      const raw=catAmount(c), amount=raw===''?'Amount not set':'$'+Number(raw).toFixed(2)+' / '+cycleLabel.toLowerCase();
-      const due=c.dueDate?(' · Due '+new Date(c.dueDate+'T00:00:00').toLocaleDateString('en-AU',{day:'numeric',month:'short'})):'';
-      return '<div class="bud-recur-item"><div class="bud-row-left">'+catIconHtml(c,18)+'<div><div class="bud-row-name">'+_catEscHtml(catDisplayName(c.name))+'</div><div class="bud-recur-note">'+_catEscHtml(amount+due)+'</div></div></div><div class="bud-recur-amt">$'+catBudget(c).toFixed(2)+'<span class="bud-recur-per">/wk</span></div></div>';
+      const terms=termsById.get(c.id),cycleLabel=(CAT_CYCLES.find(x=>x.id===terms.cycle)||{}).label||terms.cycle;
+      const share=entries.get(c.id)||0;
+      let amount=terms.amount===''?'Amount not set':'$'+Number(terms.amount).toFixed(2)+' / '+cycleLabel.toLowerCase();
+      if(past&&catWeeklyFromAmount(terms.amount,terms.cycle)!==share)amount='Saved weekly allowance';
+      const due=!past&&c.dueDate?(' · Due '+new Date(c.dueDate+'T00:00:00').toLocaleDateString('en-AU',{day:'numeric',month:'short'})):'';
+      return '<div class="bud-recur-item"><div class="bud-row-left">'+catIconHtml(c,18)+'<div><div class="bud-row-name">'+_catEscHtml(catDisplayName(c.name))+'</div><div class="bud-recur-note">'+_catEscHtml(amount+due)+'</div></div></div><div class="bud-recur-amt">$'+share.toFixed(2)+'<span class="bud-recur-per">/wk</span></div></div>';
     }).join('');
     return '<div class="bud-row bud-recur-head" role="button" tabindex="0" aria-expanded="'+(open?'true':'false')+'" aria-controls="bud-recur-list-'+id+'" onclick="budRecurToggle('+escAttr(JSON.stringify(id))+')" onkeydown="if(event.key===\'Enter\'||event.key===\' \'){event.preventDefault();budRecurToggle('+escAttr(JSON.stringify(id))+');}"><div class="bud-row-left"><span class="bud-recur-ic">'+cardIcon('repeat')+'</span><div class="bud-row-name">'+label+'<span class="bud-recur-count">'+groupCats.length+'</span></div></div><div class="bud-row-calc bud-recur-total">$'+total.toFixed(2)+'<span class="bud-recur-per">/wk</span><span class="bud-recur-chev">'+(open?'▴':'▾')+'</span></div></div><div class="bud-recur-list" id="bud-recur-list-'+id+'"'+(open?'':' style="display:none"')+'>'+items+'</div>';
   };
@@ -15817,7 +15833,7 @@ function renderBudgetTab(){
     }
   }
   const fixWrap=document.getElementById('bud-fix-body');
-  if(fixWrap) fixWrap.innerHTML=renderFixedCardBody(data,editable);
+  if(fixWrap) fixWrap.innerHTML=renderFixedCardBody(data,editable,key);
   const setupWrap=document.getElementById('bud-setup-card');
   if(setupWrap) setupWrap.innerHTML=renderBudgetSetupCard();
   const spendWrap=document.getElementById('bud-spend-card');
@@ -16167,7 +16183,7 @@ function budRecalc(animate){
   }
   loadFixCats().forEach(c=>{ const el=document.getElementById('fix-'+c.id); if(el) _live['fix_'+c.id]=el.value||''; });
   loadVarCats().forEach(c=>{ const el=document.getElementById('var-'+c.id); if(el) _live['var_'+c.id]=el.value||''; });
-  const totalFixed=weekFixedTotal(_live);
+  const totalFixed=weekFixedTotal(_live,_wkKey);
   const totalVar=weekVarTotal(_live,_wkKey);
 
   // Savings allocation is a free per-week amount (no fixed target); the goal is display-only.
@@ -16338,7 +16354,7 @@ function budSaveDraft(){
   if(!budgetData[key]) budgetData[key]={};
   const d=budgetData[key];
   const before=JSON.stringify(d);
-  budEnsureFixRates(d);   // freeze this week's recurring prices the first time it is written
+  budEnsureFixRates(d,key);
   d.wk=key;               // so weekKeyOf can resolve transactions without a reverse lookup
   budWriteFields(d);
   budEnsureStatsSnapshot(d,key,false);
@@ -16357,7 +16373,7 @@ function budSaveCurrentWeek(){
   const key=weekKey(monday);
   if(!budgetData[key]) budgetData[key]={};
   const d=budgetData[key];
-  budEnsureFixRates(d);   // freeze this week's recurring prices the first time it is written
+  budEnsureFixRates(d,key);
   d.wk=key;               // so weekKeyOf can resolve transactions without a reverse lookup
   budWriteFields(d);
   budEnsureStatsSnapshot(d,key,true);
@@ -17682,12 +17698,6 @@ function statsWeekCatDefs(d,key,kind){
     };
   });
 }
-function statsFixedCatAmount(d,id){
-  const v=d&&d['fix_'+id];
-  if(v!==undefined&&v!=='') return parseFloat(v)||0;
-  if(d&&d.fixRates&&Object.prototype.hasOwnProperty.call(d.fixRates,id)) return parseFloat(d.fixRates[id])||0;
-  return 0;
-}
 function statsHasFixedDetail(d,defs){
   return (defs||[]).some(c=>{
     const v=d&&d['fix_'+c.id];
@@ -17707,7 +17717,7 @@ function statsWeekParts(d,key){
   const fixed=statsWeekCatDefs(d,key,'fixed'), variable=statsWeekCatDefs(d,key,'variable');
   const fixedDetail=statsHasFixedDetail(d,fixed), variableDetail=statsHasVariableDetail(d,key,variable);
   const fixedTotal=fixedDetail
-    ? fixed.reduce((sum,c)=>sum+statsFixedCatAmount(d,c.id),0)
+    ? weekFixedTotal(d,key)
     : (d&&d.snapshot?parseFloat(d.snapshot.fixed)||0:0);
   const variableTotal=variableDetail
     ? variable.reduce((sum,c)=>sum+varCatAmount(d,key,c.id),0)
@@ -17758,7 +17768,10 @@ function renderBSCatBreakdown(){
     const fixedDetailed=statsHasFixedDetail(d,fixed), variableDetailed=statsHasVariableDetail(d,k,variable);
     if(!fixedDetailed&&d.snapshot) add('legacy',{id:'fixed-aggregate',label:'Legacy fixed aggregate'},parseFloat(d.snapshot.fixed)||0,k);
     if(!variableDetailed&&d.snapshot) add('legacy',{id:'variable-aggregate',label:'Legacy variable aggregate'},parseFloat(d.snapshot.variable)||0,k);
-    if(fixedDetailed) fixed.forEach(def=>add('fixed',def,statsFixedCatAmount(d,def.id),k));
+    if(fixedDetailed){
+      const entries=weekFixedEntries(d,k);
+      fixed.forEach(def=>add('fixed',def,entries.get(def.id)||0,k));
+    }
     if(variableDetailed) variable.forEach(def=>add('variable',def,varCatAmount(d,k,def.id),k));
   });
   const cats=Object.values(catMap);
@@ -18748,15 +18761,13 @@ function wkrMoneyActuals(week, plan){
   });
   Object.keys(groupCats).forEach(k=>groupCats[k].sort((a,b)=>b.amount-a.amount));
 
-  // Fixed carries no per-category detail here on purpose: the group IS the fixed half, and
-  // repeating Finance's fixed breakdown would be a second place for it to drift.
-  const fixDefs=statsWeekCatDefs(d,week,'fixed');
-  groupCats.fixedBills=fixDefs.map(c=>({id:c.id,label:c.label,amount:statsFixedCatAmount(d,c.id)}))
-    .filter(x=>x.amount).sort((a,b)=>b.amount-a.amount);
-
   if(dated){
     const paid={};dated.rows.filter(x=>x.kind==='bill_payment').forEach(x=>{paid[x.fixCatId]=(paid[x.fixCatId]||0)+Number(x.amount||0);});
     groupCats.fixedBills=Object.entries(paid).map(([id,amount])=>({id,label:loadFixCats().find(c=>c.id===id)?.name||'Recorded bill',amount}));
+  }else if(!parts.fixedFromSnapshot){
+    const entries=weekFixedEntries(d,week);
+    groupCats.fixedBills=statsWeekCatDefs(d,week,'fixed').map(c=>({id:c.id,label:c.label,amount:entries.get(c.id)||0}))
+      .filter(x=>x.amount).sort((a,b)=>b.amount-a.amount);
   }
 
   // Use the same evidence as the total: dated payments in period mode, legacy weekly fields
