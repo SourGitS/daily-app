@@ -467,7 +467,7 @@
 // v467: explicit TV mode with remote focus navigation and sofa-readable controls.
 // v468: Settings TV mode switch with a device-only remembered choice.
 // v469: Settings keeps the official Daily-family links and honest install/bookmark steps.
-const CACHE_NAME = 'daily-v475';
+const CACHE_NAME = 'daily-v476';
 importScripts('./js/notification-storage.js');
 importScripts('./js/cache-scope.js');
 

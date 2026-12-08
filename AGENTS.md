@@ -1,5 +1,12 @@
 # Daily — Agent Handoff
 
+## v476 phone Home and workout logging — 2026-12-09
+
+- Home’s Last 7 days uses spacing between Spending and Habits. The Weekly review and Journal actions span their cards on phones.
+- Log → Exercises provides All, Upper and Lower across one phone toolbar. The overflow menu includes individual muscle groups and custom groups.
+- Log → History → Edit workout date changes the selected session in place. Training history and day counts use the corrected date. A separate workout recorded on the same date keeps its own sets and notes.
+- Phone focus handling keeps fields readable and the active tab horizontally aligned. Release checks use synthetic records and browser engines. Physical iPhone keyboard and installed-app behaviour require device verification.
+
 ## v475 recurring bill price changes — 2026-12-08
 
 - Finance uses the dated price change to update automatically calculated allowances in a saved week or payday period. For a change from AUD 155 to AUD 30 per month, the weekly allowance moves from 35.77 to 6.92 and a full fortnight moves from 71.54 to 13.84. A bill paid at the old price keeps its original amount.

@@ -37,6 +37,7 @@ const snapshot=()=>JSON.stringify({sessions:S.sessions,storage:Object.fromEntrie
    assert.equal(await p.locator('.lib-open').count(),1,label+' library search');
    assert.equal(await p.locator('.lib-group').getAttribute('aria-label'),'Arms exercises',label+' grouped search results');
    await p.getByRole('searchbox',{name:'Search exercise library'}).fill('');
+   if(width<1024)await p.getByRole('button',{name:'More muscle groups'}).click();
    await p.locator('#lib-filter-row button[data-muscle="back"]').click();
    assert.equal(await p.locator('.lib-open').count(),2,label+' back category');
    assert.equal(await p.locator('.lib-group').getAttribute('aria-label'),'Back exercises',label+' group header');

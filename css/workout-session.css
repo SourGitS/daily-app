@@ -98,7 +98,8 @@
 .hist-set-line strong{text-align:right;font-weight:600;overflow-wrap:anywhere}
 .hist-note{margin-top:20px;padding-top:16px;border-top:1px solid var(--border)}
 .hist-note p{font-size:12px;line-height:1.7;color:var(--muted);white-space:pre-wrap;overflow-wrap:anywhere;margin-top:8px}
-.hist-preview-footer{display:flex;justify-content:flex-end;margin-top:18px}
+.hist-preview-footer{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:18px}
+.hist-preview-footer .hist-edit-date{min-height:44px}
 .hist-preview-footer .hist-delete{min-height:44px;background:transparent;color:var(--danger);border:1px solid var(--border);font-size:11px}
 .hist-empty{font-size:12px;color:var(--muted);line-height:1.6;padding:12px 0}
 .hist-preview-toggle:focus-visible,.hist-muscle:focus-visible{outline:2px solid var(--accent-text);outline-offset:-3px}

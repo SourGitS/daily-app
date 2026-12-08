@@ -137,13 +137,13 @@ test('one deliberate edit to a 365-session history attempts only its own transac
 test('native events refresh only this scope; first sign-in offers journal-only data',()=>{
   const native=new Store({'daily-account-active':'guest'});
   native.key=i=>[...native.data.keys()][i]??null;Object.defineProperty(native,'length',{get:()=>native.data.size});
-  const callbacks=[];let loads=0,offers=0;
+  const callbacks=[];let loads=0,reconciles=0,offers=0;
   const ctx=vm.createContext({window:{localStorage:native,addEventListener:(e,f)=>callbacks.push(f),location:{reload(){}}},document:{body:{style:{}}},
-    S:{view:'home'},load:()=>{loads++;return [];},loadWeights:()=>[],renderHome(){},confirm:()=>{offers++;return true;}});
+    S:{view:'home'},load:()=>{loads++;return [];},loadWeights:()=>[],logReconcileWorkoutDate:()=>{reconciles++;},renderHome(){},confirm:()=>{offers++;return true;}});
   vm.runInContext(storage,ctx);
   const i=src.indexOf("window.addEventListener('storage',e=>{");vm.runInContext(src.slice(i,src.indexOf('\n});',i)+4),ctx);
   for(const key of ['daily-account:guest:wt_sessions','daily-account:guest:wt_weight','daily-account:user%3AB:wt_sessions'])for(const fn of callbacks)fn({key});
-  assert.equal(loads,2);
+  assert.equal(loads,2);assert.equal(reconciles,2);
   ctx.dailyScopedStorage(native,'guest').setItem('wt_notes','[{"id":"only"}]');ctx.dailySwitchAccount({uid:'A'});
   assert.equal(offers,1);assert.equal(ctx.dailyScopedStorage(native,'user:A').getItem('wt_notes'),'[{"id":"only"}]');
 });

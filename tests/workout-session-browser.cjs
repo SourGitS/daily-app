@@ -70,6 +70,9 @@ const records=()=>JSON.stringify({sessions:S.sessions,swaps:S.swaps,storage:Obje
    assert.equal(await p.evaluate(()=>S.sessionStart),start,label+' session clock stable');
    await p.locator('#ec0 .set-kg').fill('60');await p.locator('#ec0 .set-reps').fill('8');
    await p.locator('#ec0 .set-check').click();assert.ok(await p.evaluate(()=>S.checked.has(0)));
+   // A completed exercise auto-collapses after its feedback animation.
+   await p.locator('#ec0.collapsed .ex-collapse-btn').click();
+   await p.locator('#ec0:not(.collapsed)').waitFor();
    await p.locator('#ec0 .add-warmup-btn').click();assert.equal(await p.locator('#ec0 .set-warmup-btn.active').count(),1);
    await p.locator('#ec0 .add-set-btn').click();assert.equal(await p.locator('#ec0 .set-row').count(),3);
    assert.match(await p.locator('#ec5 .set-col-labels').innerText(),/Seconds/);

@@ -35,7 +35,10 @@
 /* The active page owns its scroll area. Only a horizontal bottom bar takes height
    away from that area. JS supplies its actual height once the navigation has laid out. */
 @media(max-width:1023px){
-  #app-main{padding-bottom:max(88px,calc(var(--nav-height,calc(92px + env(safe-area-inset-bottom,0px))) + 12px))}
+  /* The deck moves by transform/margin. A scrollable clipping ancestor also lets
+     native focus scroll the five-panel strip sideways independently of that position. */
+  html,body{overscroll-behavior:none}
+  #app-main{min-width:0;min-height:0;overflow:clip;padding-bottom:max(88px,calc(var(--nav-height,calc(92px + env(safe-area-inset-bottom,0px))) + 12px))}
 }
 
 /* ── Swipe deck (mobile tab paging) ── */

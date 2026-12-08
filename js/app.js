@@ -527,6 +527,7 @@ if(firebaseReady){
     wtAttachRecords(dbRef,'wt_sessions','id',records=>{
       _cloudApplied.sessions=true;
       S.sessions=records;
+      logReconcileWorkoutDate();
       if(S.view==='log'&&logSubTab==='history') renderHistory();
       // Log › Today states what was saved today, the last seven days and the recent sessions,
       // all off S.sessions — so a snapshot arriving while it is on screen must refresh it or
@@ -1393,6 +1394,7 @@ window.addEventListener('storage',e=>{
   const key=localStorage.logicalKey?localStorage.logicalKey(e.key):e.key;
   if(key!=='wt_sessions'&&key!=='wt_weight') return;
   S.sessions=load();
+  logReconcileWorkoutDate();
   S.weights=loadWeights();
   if(S.view==='home') renderHome();
   if(S.view==='log'&&logSubTab==='history') renderHistory();
@@ -2499,6 +2501,7 @@ function setView(v, direction, opts){
   const _aiOv=document.getElementById('view-aihub');
   if(_aiOv&&_aiOv.style.display!=='none'){_aiOv.style.display='none';_aiOv.style.left='0';}
   const prev=S.view;
+  if(prev==='log' && v!=='log') libSetMoreOpen(false);
   if(prev==='stats'&&v!=='stats') invalidateStatsTabs();
   if(v==='log'&&prev!=='log'){
     logSubTab=LOG_TABS[opts.logTab]?opts.logTab:'today';
@@ -3178,14 +3181,30 @@ function safeScrollIntoView(el, opts){
   const sc=verticalScroller(el);
   if(!sc){ pinDeckScroll(); return; }
   const er=el.getBoundingClientRect(), sr=sc.getBoundingClientRect();
-  const delta = opts.block==='center'
-    ? (er.top+er.height/2)-(sr.top+sr.height/2)
-    : er.top-sr.top;
-  sc.scrollBy({top:delta, left:0, behavior:opts.behavior||'auto'});
+  let delta=er.top-sr.top;
+  if(opts.block==='center') delta=(er.top+er.height/2)-(sr.top+sr.height/2);
+  if(opts.block==='nearest'){
+    const viewport=window.visualViewport;
+    // A manual pinch owns the visual viewport until the user zooms back out.
+    if(phoneViewportZoomed()) return;
+    const top=Math.max(sr.top,viewport?.offsetTop||0);
+    const bottom=Math.min(sr.bottom,viewport ? viewport.offsetTop+viewport.height : window.innerHeight);
+    if(er.bottom>bottom && er.top>top) delta=Math.min(er.top-top,er.bottom-bottom);
+    else if(er.top<top && er.bottom<bottom) delta=Math.max(er.top-top,er.bottom-bottom);
+    else delta=0;
+  }
+  if(delta) sc.scrollBy({top:delta, left:0, behavior:opts.behavior||'auto'});
   pinDeckScroll();
 }
+// A smaller visual viewport during a manual pinch is not a keyboard inset.
+function phoneViewportZoomed(){
+  return window.visualViewport?.scale>1.01;
+}
+function isPhoneEditField(el){
+  return el?.matches?.('textarea,select,[contenteditable]:not([contenteditable="false"]),input:not([type]),input:is([type=text],[type=search],[type=email],[type=password],[type=url],[type=tel],[type=number],[type=date],[type=time],[type=datetime-local],[type=month],[type=week])');
+}
 function isDeckTextField(el){
-  return !!(el && el.matches && el.matches('input,textarea,[contenteditable="true"]') && el.closest('#swipe-deck'));
+  return isPhoneEditField(el) && el.closest('#swipe-deck');
 }
 document.addEventListener('focusin',function(e){
   if(isDeckTextField(e.target)){
@@ -3222,7 +3241,7 @@ document.addEventListener('focusout',function(){
   deck.addEventListener('touchstart',e=>{
     if(e.touches.length!==1){ cancel();return; }
     suppressClickUntil=0;
-    if(layoutIsDesktop() || deckTextInputMode || homeEditMode ||
+    if(layoutIsDesktop() || phoneViewportZoomed() || deckTextInputMode || homeEditMode ||
        e.target.closest('input,select,textarea,[contenteditable]')) return;
     // Merely touching a moving page must not freeze its snap. Take ownership only
     // after horizontal intent is established; vertical scrolling and taps stay native.
@@ -3306,7 +3325,7 @@ document.addEventListener('focusout',function(){
   const main=document.getElementById('app-main');
   if(!main) return;
   main.addEventListener('touchstart',e=>{
-    if(e.touches.length!==1 || layoutIsDesktop() || deckTextInputMode || e.target.closest('input,select,textarea,[contenteditable]')){ pulling=false;return; }
+    if(e.touches.length!==1 || layoutIsDesktop() || phoneViewportZoomed() || deckTextInputMode || e.target.closest('input,select,textarea,[contenteditable]')){ pulling=false;return; }
     if(typeof homeEditMode!=='undefined' && homeEditMode){ pulling=false; return; } // dragging cards, not pulling
     // The Home panel is the scroller now (mobile), not #app-main — read its scrollTop.
     const homePanel=document.getElementById('view-home');
@@ -3761,7 +3780,7 @@ let _libMuscle='all';
 // are reset here exactly as the overlay used to on open.
 function openExerciseLibrary(){
   const s=document.getElementById('lib-search'); if(s) s.value='';
-  _libMuscle='all';
+  _libMuscle='all';libSetMoreOpen(false);
   if(typeof closeMenu==='function') closeMenu();
   logGoto('exercises');
 }
@@ -3778,13 +3797,61 @@ function exerciseLibraryGroups(catalog){
   const order=[...BUILTIN_MUSCLES,...[...groups.keys()].filter(m=>!BUILTIN_MUSCLES.includes(m)).sort()];
   return order.filter(m=>groups.has(m)).map(m=>({muscle:m,exercises:groups.get(m)}));
 }
+const libraryRegions={
+  ':upper':['chest','back','shoulders','arms','forearms'],
+  ':lower':['quads','hamstrings','calves','glutes','legs','lower back']
+};
+function libFilterLabel(key){
+  if(key==='all') return 'All';
+  if(key===':upper') return 'Upper';
+  if(key===':lower') return 'Lower';
+  return muscleLabel(key);
+}
+function libFilterButton(key,count){
+  const selected=_libMuscle===key;
+  const label=count!=null && key==='all'?'All exercises':libFilterLabel(key);
+  return '<button type="button" class="muscle-filter'+(selected?' active':'')+'" aria-pressed="'+selected+'" data-action="lib-filter-muscle" data-muscle="'+escAttr(key)+'"><span>'+escText(label)+'</span>'+(count==null?'':'<span class="lib-filter-count">'+count+'</span>')+'</button>';
+}
 function renderMuscleFilterRow(catalog){
   const row=document.getElementById('lib-filter-row'); if(!row) return;
   catalog=catalog||exerciseSearchCatalog();
   const groups=exerciseLibraryGroups(catalog);
-  const items=[{muscle:'all',count:catalog.length},...groups.map(g=>({muscle:g.muscle,count:g.exercises.length}))];
-  if(_libMuscle!=='all'&&!groups.some(g=>g.muscle===_libMuscle))items.push({muscle:_libMuscle,count:0});
-  row.innerHTML=items.map(g=>'<button type="button" class="muscle-filter'+(g.muscle===_libMuscle?' active':'')+'" aria-pressed="'+(g.muscle===_libMuscle)+'" data-action="lib-filter-muscle" data-muscle="'+escAttr(g.muscle)+'"><span>'+escText(g.muscle==='all'?'All exercises':muscleLabel(g.muscle))+'</span><span class="lib-filter-count">'+g.count+'</span></button>').join('');
+  const counts=new Map(groups.map(g=>[g.muscle,g.exercises.length]));
+  const region=Object.hasOwn(libraryRegions,_libMuscle)?libraryRegions[_libMuscle]:null;
+  const specific=_libMuscle!=='all'&&!region;
+  if(specific&&!counts.has(_libMuscle))counts.set(_libMuscle,0);
+  if(!window.matchMedia('(max-width:1023px)').matches){
+    const aggregate=region?libFilterButton(_libMuscle,region.reduce((n,key)=>n+(counts.get(key)||0),0)):'';
+    row.innerHTML=libFilterButton('all',catalog.length)+aggregate+Array.from(counts,([key,n])=>libFilterButton(key,n)).join('');
+    return;
+  }
+  const open=row.classList.contains('lib-more-open');
+  for(const group of ['core','other'])if(!counts.has(group))counts.set(group,0);
+  const name='More muscle groups'+(specific?', selected: '+libFilterLabel(_libMuscle):'');
+  row.innerHTML=['all',':upper',':lower'].map(key=>libFilterButton(key)).join('')+
+    '<button type="button" id="lib-more-toggle" class="muscle-filter lib-more-toggle'+(specific?' active':'')+'" aria-label="'+escAttr(name)+'" aria-expanded="'+open+'" aria-controls="lib-muscle-options"><svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><circle cx="10" cy="4" r="1.6"/><circle cx="10" cy="10" r="1.6"/><circle cx="10" cy="16" r="1.6"/></svg></button>'+
+    '<div id="lib-muscle-options" role="group" aria-label="Individual muscle groups"'+(open?'':' hidden')+'>'+Array.from(counts,([key,n])=>libFilterButton(key,n)).join('')+'</div>';
+}
+function libSetMoreOpen(open){
+  const toggle=document.getElementById('lib-more-toggle'),panel=document.getElementById('lib-muscle-options');
+  if(!toggle||!panel) return;
+  toggle.parentElement.classList.toggle('lib-more-open',open);
+  toggle.setAttribute('aria-expanded',String(open));
+  panel.hidden=!open;
+}
+window.matchMedia('(max-width:1023px)').addEventListener('change',()=>{
+  const row=document.getElementById('lib-filter-row');
+  if(!row?.childElementCount)return;
+  const hadFocus=row.contains(document.activeElement);
+  row.classList.remove('lib-more-open');
+  renderMuscleFilterRow();
+  if(hadFocus)libFocusSelectedFilter();
+});
+function libFocusSelectedFilter(){
+  const row=document.getElementById('lib-filter-row');
+  const selected=row?.querySelector('[aria-pressed="true"]');
+  const target=selected?.closest('[hidden]')?document.getElementById('lib-more-toggle'):selected;
+  target?.focus({preventScroll:true});
 }
 // Add/edit-exercise picker: the group pills + a "+" bubble (or an inline input while adding).
 let _addingMuscle=false;
@@ -3814,10 +3881,12 @@ function commitAddMuscle(){
 }
 function renderExerciseLibList(){
   const q=document.getElementById('lib-search')?.value||'';
-  const catalog=exerciseSearchCatalog(),filtered=trainingFilterExercises(catalog,q,_libMuscle);
+  const catalog=exerciseSearchCatalog();
+  const region=Object.hasOwn(libraryRegions,_libMuscle)?libraryRegions[_libMuscle]:null;
+  const filtered=region?trainingFilterExercises(catalog.filter(e=>region.includes(trainingMuscle(e))),q):trainingFilterExercises(catalog,q,_libMuscle);
   const el=document.getElementById('exercise-lib-list'); if(!el) return;
   renderMuscleFilterRow(catalog);
-  const count=document.getElementById('lib-results-count');if(count)count.textContent=filtered.length+' exercise'+(filtered.length===1?'':'s')+(_libMuscle!=='all'?' · '+muscleLabel(_libMuscle):'');
+  const count=document.getElementById('lib-results-count');if(count)count.textContent=filtered.length+' exercise'+(filtered.length===1?'':'s')+(_libMuscle!=='all'?' · '+libFilterLabel(_libMuscle):'');
   el.innerHTML=exerciseLibraryGroups(filtered).map(group=>'<section class="lg-card lib-group" aria-label="'+escAttr(muscleLabel(group.muscle)+' exercises')+'">'+
     cardHeader('target',escText(muscleLabel(group.muscle)),'<span class="lib-group-count">'+group.exercises.length+'</span>')+
     group.exercises.map(e=>'<div class="lib-row">'+
@@ -3938,13 +4007,23 @@ function renameExerciseRefs(oldName,newName){
   if(S.view==='log'&&typeof renderLog==='function') renderLog();
   if(S.view==='home'&&typeof renderHome==='function') renderHome();
 }
+document.addEventListener('keydown',event=>{
+  if(event.key==='Escape' && document.querySelector('#lib-more-toggle[aria-expanded="true"]')){
+    event.preventDefault();libSetMoreOpen(false);document.getElementById('lib-more-toggle').focus();
+  }
+});
+document.addEventListener('focusin',event=>{
+  if(!event.target.closest('#lib-filter-row'))libSetMoreOpen(false);
+});
 // One delegated listener for all Exercise Library actions (iOS-reliable taps)
 document.addEventListener('click',function(e){
   if(e.target.closest('[data-action="open-exercise-library"]')){ openExerciseLibrary(); return; }
   if(e.target.closest('[data-action="close-exercise-library"]')){ closeExerciseLibrary(); return; }
+  const toggle=e.target.closest('#lib-more-toggle');
+  if(toggle){libSetMoreOpen(toggle.getAttribute('aria-expanded')!=='true');return;}
   const f=e.target.closest('[data-action="lib-filter-muscle"]');
-  if(f){ _libMuscle=f.dataset.muscle; renderExerciseLibList();
-    const selected=Array.from(document.querySelectorAll('#lib-filter-row button')).find(b=>b.dataset.muscle===_libMuscle);if(selected)selected.focus({preventScroll:true});return; }
+  if(f){_libMuscle=f.dataset.muscle;libSetMoreOpen(false);renderExerciseLibList();libFocusSelectedFilter();return;}
+  if(!e.target.closest('#lib-filter-row'))libSetMoreOpen(false);
   const ed=e.target.closest('[data-action="lib-edit-exercise"]');
   if(ed){ openEditExercise(ed.dataset.id); return; }
   if(e.target.closest('[data-action="new-custom-exercise"]')){ openNewExercise(); return; }
@@ -4883,6 +4962,7 @@ function restoreSetData(){
     S.workoutDraftId=o.workoutDraftId||null;
     S.workoutEdited=true;
     S.sessionAdds=Array.isArray(o.sessionAdds)?o.sessionAdds:[]; // restore same-day session-only adds
+    logReconcileWorkoutDate();
     return true;
   }catch(e){ return false; }
 }
@@ -4896,9 +4976,29 @@ function workoutRevision(s){
       (ex.sets||[]).map(set=>[set.weight,set.reps,set.type])])]);
 }
 function logRememberSavedWorkout(session){
-  S.workoutBase={id:session.id,date:session.date,note:session.note||'',completed:session.completed,signature:workoutRevision(session)};
+  S.workoutBase={id:session.id,date:session.date,note:session.note||'',completed:session.completed,
+    generation:Number(localStorage.getItem('wt_sessions_restore_ts'))||0,signature:workoutRevision(session)};
   S.workoutDraftId=session.id;
   S.workoutEdited=false;
+}
+
+// A continued workout may be open (or restored from a draft) while its date
+// is corrected in History. Rebase only a pure date edit, retaining the usual
+// conflict check for changed sets, notes or other workout fields.
+function logReconcileWorkoutDate(){
+  const base=S.workoutBase;
+  if(!base)return;
+  const session=S.sessions.find(row=>String(row.id)===String(base.id));
+  if(!session||session.date===base.date||Number(base.generation||0)!==Number(session.restoreGeneration||0)
+    ||workoutRevision({...session,date:base.date})!==base.signature)return;
+  if(session.date!==getLocalDate()&&!logDraftTouchedSinceSave()){
+    initDay(suggestDay());
+    activeExIdx=-1;exCollapsed.clear();
+    dismissPostSaveEffort();dismissPostSaveWeight();
+    if(S.view==='log'&&logSubTab==='today'&&logTodayView==='session')renderLog(true);
+    return;
+  }
+  S.workoutBase={...base,date:session.date,signature:workoutRevision(session)};
 }
 
 // ── Save session ─────────────────────────────────────────────────
@@ -5279,6 +5379,57 @@ function renderHistory(){
   list.innerHTML = S.sessions.map((s,i)=>s?logHistoryCardHTML(s,i):'').reverse().join('');
 }
 
+function logEditWorkoutDate(id){
+  const original=S.sessions.find(row=>String(row.id)===id);
+  if(!original)return;
+  const originalDate=original.date;
+  const owner=auth?.currentUser?.uid, generation=localStorage.getItem('wt_sessions_restore_ts');
+  let dialog=document.getElementById('history-date-dialog');
+  if(!dialog){
+    dialog=document.createElement('dialog');dialog.id='history-date-dialog';document.body.appendChild(dialog);
+  }
+  const form=dailyFormDialogLayout(dialog,'history-date-title','Edit workout date',
+    '<label>Workout date<input type="date" name="date" required max="'+escAttr(getLocalDate())+'" value="'+escAttr(original.date||'')+'"></label>'+
+    '<p role="alert"></p>','Save date');
+  const field=form.elements.date,error=form.querySelector('[role="alert"]');
+  form.onsubmit=event=>{
+    event.preventDefault();
+    const date=field.value;
+    if(!budDateValid(date)||date.startsWith('0000')||date>getLocalDate()){
+      error.textContent='Choose today or an earlier date.';return;
+    }
+    if(document.body.inert||owner!==auth?.currentUser?.uid||generation!==localStorage.getItem('wt_sessions_restore_ts')){
+      error.textContent='Your workout history changed. Reopen the workout to edit its date.';return;
+    }
+    const sessions=load(),latest=sessions.find(row=>String(row.id)===id);
+    if(!latest||latest.date!==originalDate){
+      error.textContent='This workout changed elsewhere. Reopen it to see the latest date.';return;
+    }
+    if(date===latest.date){dialog.close();return;}
+    if(!logPatchSavedWorkout(sessions,latest,{date})){
+      error.textContent='Could not save the workout date. Try again.';return;
+    }
+    updateNavBadges();
+    invalidateStatsTabs();
+    dialog.close();
+    renderHistory();
+    const action=Array.from(document.querySelectorAll('#history-list .hist-edit-date')).find(button=>button.dataset.sessionId===id);
+    action?.focus({preventScroll:true});
+    showToast('Workout date updated');
+  };
+  dialog.showModal();
+}
+
+// Apply the field edit to the caller's fresh disk record. Reusing a History
+// or post-save UI snapshot can undo a date or effort edit from another tab.
+function logPatchSavedWorkout(sessions,record,changes){
+  if(_bootPhase)return false;
+  const before=S.sessions;
+  S.sessions=sessions.map(row=>row===record?{...record,...changes}:row);
+  if(!persist([String(record.id)])){S.sessions=before;return false;}
+  logReconcileWorkoutDate();
+  return true;
+}
 
 function deleteSession(id){
   if(!confirm('Delete this session?')) return;
@@ -5363,8 +5514,9 @@ function showPostSaveEffortPrompt(sessionId){
     '</div>';
 }
 function setSessionEffort(sessionId,level){
-  const s=S.sessions.find(x=>x.id===sessionId);
-  if(s){ s.effort=level; persist([String(sessionId)]); }
+  const sessions=load(),session=sessions.find(row=>String(row.id)===String(sessionId));
+  if(!session){dismissPostSaveEffort();showToast('This workout is no longer in History.');return;}
+  if(!logPatchSavedWorkout(sessions,session,{effort:level}))return;
   const wrap=document.getElementById('post-save-effort');
   if(wrap){
     const m=effortMeta(level);
@@ -24190,7 +24342,7 @@ function confirmSavingsBalance(){
 // explicitly after the keyboard has fully appeared, covering devices where the resize
 // event fires before the modal is rendered or mid-animation.
 function adjustModalsForKeyboard(){
-  if(!window.visualViewport) return;
+  if(!window.visualViewport || phoneViewportZoomed()) return;
   const kb = window.innerHeight - window.visualViewport.height;
   if(kb > 100){ // >100px ≈ a keyboard (ignore URL-bar / minor viewport jitter)
     // #txn-modal is deliberately excluded: it is sized to the visual viewport by vpSync()
@@ -24224,7 +24376,7 @@ function swapClearKeyboardGeometry(modal){
 function swapSyncKeyboard(){
   const modal=document.getElementById('swap-modal');
   if(!modal || modal.classList.contains('hidden')){ swapClearKeyboardGeometry(modal); return; }
-  if(swapPointerActive) return;
+  if(swapPointerActive || phoneViewportZoomed()) return;
   const vv=window.visualViewport;
   // Height the keyboard is covering, in LAYOUT-viewport terms — which is what position:fixed
   // resolves against. offsetTop matters: when WebKit scrolls the visual viewport, the keyboard's
@@ -24251,7 +24403,7 @@ function swapSyncKeyboard(){
 document.addEventListener('focusin', function(e){
   const el = e.target;
   if(!el || layoutIsDesktop()) return;
-  if(el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT'){
+  if(isPhoneEditField(el)){
     if(el.closest('#txn-modal')){
       vpSync();
       setTimeout(function(){ vpSync(); txnScrollFieldIntoView(el); }, 320);
@@ -24267,7 +24419,9 @@ document.addEventListener('focusin', function(e){
     } else {
       // Delay until the keyboard has started to appear so the scroll target
       // accounts for the reduced visible area above it.
-      setTimeout(function(){ safeScrollIntoView(el,{behavior:'smooth', block:'center'}); }, 320);
+      setTimeout(function(){
+        if(document.activeElement===el) safeScrollIntoView(el,{block:'nearest'});
+      },320);
     }
   }
 });
@@ -31149,6 +31303,7 @@ function jrnEdSyncViewport(){
   const ed=document.getElementById('jrn-editor');
   if(!ed || !ed.classList.contains('open') || ed.classList.contains('inline')) return;
   const vv=window.visualViewport;
+  if(phoneViewportZoomed()) return;
   if(!vv){ ed.style.top=''; ed.style.height=''; ed.style.bottom=''; return; }
   ed.style.top=vv.offsetTop+'px';
   ed.style.height=vv.height+'px';
@@ -31416,6 +31571,7 @@ function setLogTab(tab, force, opts){
   // re-tapping a selected tab returns to the top of a stack on iOS.
   if(tab==='today'&&logSubTab==='today'&&logTodayView==='session'&&!force) logTodayView='overview';
   const changed = logSubTab!==tab;
+  if(logSubTab==='exercises' && changed) libSetMoreOpen(false);
   logSubTab=tab;
   if(changed&&!opts.skipHistory&&!_bootPhase&&S.view==='log'){
     try{ history.pushState({dailyView:'log',dailyLogTab:tab},'',dailyHistoryUrl('log',tab)); }catch(e){}
@@ -32322,6 +32478,7 @@ function vpSyncOverlay(){
   const vv=window.visualViewport;
   // Desktop keeps the plain centred sheet; there is no keyboard stealing the viewport there.
   if(!vv || layoutIsDesktop()){ vpClearOverlayGeometry(m); return; }
+  if(phoneViewportZoomed()) return;
   m.style.top=Math.round(vv.offsetTop)+'px';
   m.style.left=Math.round(vv.offsetLeft)+'px';
   m.style.width=Math.round(vv.width)+'px';

@@ -241,7 +241,7 @@ function logHistoryPreviewHTML(session,key,selected){
     '<details class="hist-map-note"><summary>About this map'+(model.inferred?' · estimated groups':'')+'</summary><p>Saved primary muscle groups and recorded working sets. Warm-ups are excluded. Older entries without a group use the exercise name. Custom and broad groups stay in the list. This shows coverage, not recovery.</p></details></section>'+
     '<section class="hist-sets">'+cardHeader('list',selected?escText(muscleLabel(selected))+' exercises':'Recorded sets')+(exercises||'<p class="hist-empty">No exercises recorded for this muscle group.</p>')+'</section></div>'+
     (session.note?'<section class="hist-note"><h4>Session notes</h4><p>'+escText(session.note)+'</p></section>':'')+
-    (session.id==null?'':'<footer class="hist-preview-footer"><button type="button" class="stg-btn hist-delete" data-session-id="'+escAttr(session.id)+'" onclick="deleteSession(this.dataset.sessionId)">Delete session</button></footer>');
+    (session.id==null?'':'<footer class="hist-preview-footer"><button type="button" class="stg-btn hist-edit-date" data-session-id="'+escAttr(session.id)+'" onclick="logEditWorkoutDate(this.dataset.sessionId)">Edit workout date</button><button type="button" class="stg-btn hist-delete" data-session-id="'+escAttr(session.id)+'" onclick="deleteSession(this.dataset.sessionId)">Delete session</button></footer>');
 }
 function logHistoryCardHTML(session,index){
   const key=logHistoryKey(session,index),state=logHistoryState.get(key)||{open:false,muscle:''};
